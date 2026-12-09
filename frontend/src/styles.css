@@ -1,0 +1,108 @@
+@import "tailwindcss";
+
+@theme {
+  --color-sidebar: #101b2d;
+  --color-brand: #7fe1bc;
+  --color-accent: #096b55;
+  --color-ink: #152437;
+  --color-muted: #536477;
+  --color-edge: #e0e7ef;
+  --color-canvas: #f4f7fa;
+}
+
+@layer base {
+  :root {
+    font-family: 'Inter Variable', 'Segoe UI', sans-serif;
+    color: var(--color-ink);
+    background: var(--color-canvas);
+  }
+
+  :focus-visible {
+    outline: 2px solid #168368;
+    outline-offset: 3px;
+  }
+}
+
+@layer components {
+  .card {
+    @apply rounded-2xl border border-edge bg-white;
+    box-shadow: 0 2px 6px rgb(17 36 56 / 3%);
+  }
+
+  .nav-link {
+    @apply flex items-center gap-2 rounded-lg px-2.5 py-2 text-xs font-medium text-slate-300 md:gap-3 md:px-3 md:py-3 md:text-sm;
+  }
+
+  .nav-link:hover {
+    @apply bg-white/8 text-white;
+  }
+
+  .nav-link[aria-current='page'] {
+    @apply bg-[#1c3541] font-semibold text-brand;
+  }
+
+  .nav-link:focus-visible {
+    outline-color: var(--color-brand);
+  }
+
+  .section-title {
+    @apply text-base font-bold tracking-[-0.02em] text-ink;
+  }
+
+  .section-icon {
+    @apply flex size-9 shrink-0 items-center justify-center rounded-lg bg-teal-50 text-accent;
+  }
+
+  .question-input {
+    @apply block min-h-24 w-full resize-y rounded-xl border border-edge bg-canvas px-3.5 py-3 text-sm leading-6 text-ink placeholder:text-muted disabled:opacity-70;
+  }
+
+  .question-input:focus {
+    @apply border-accent bg-white;
+    outline: 2px solid rgb(22 131 104 / 22%);
+    outline-offset: 1px;
+  }
+
+  .primary-button,
+  .secondary-button {
+    @apply inline-flex items-center justify-center gap-2 rounded-lg text-sm font-semibold disabled:cursor-not-allowed;
+  }
+
+  .primary-button {
+    @apply bg-accent px-4 py-2.5 text-white hover:bg-[#075644] disabled:bg-[#e4ecea] disabled:text-[#536c65];
+  }
+
+  .secondary-button {
+    @apply border border-edge bg-white px-2.5 py-2 text-ink hover:bg-canvas disabled:text-muted disabled:opacity-60 sm:px-3;
+  }
+
+  .example-button {
+    @apply flex w-full items-center justify-between gap-3 px-3 py-2.5 text-left text-[13px] leading-5 font-medium text-ink hover:bg-canvas disabled:cursor-not-allowed disabled:opacity-60;
+  }
+
+  .example-button:focus-visible,
+  .table-scroll:focus-visible {
+    outline-offset: -2px;
+  }
+
+  .data-table thead {
+    @apply bg-canvas text-muted;
+  }
+
+  .data-table th,
+  .data-table td {
+    @apply border-t border-edge px-4 py-3 whitespace-nowrap sm:px-5;
+  }
+
+  .data-table th {
+    @apply text-xs font-semibold tracking-wide;
+  }
+
+  .data-table td:first-child {
+    @apply font-medium;
+  }
+
+  .data-table tbody tr:hover {
+    @apply bg-canvas/60;
+  }
+}

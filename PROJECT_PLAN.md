@@ -1,0 +1,60 @@
+# QueryPilot project roadmap
+
+Build one phase at a time. Each phase ends with a small check you can run and explain before moving on.
+
+## Phase 1 — Plan and scaffold
+
+- Document the project, build order, and coding rules.
+- Create separate frontend and backend folders.
+- **Check** that you can explain where the interface, SQL validation, and sample data will live.
+
+## Phase 2 — Database design and setup
+
+- Use Python's built-in `sqlite3` module to create a local database with fictional data.
+- Use three tables. `customers` stores buyers, `products` stores items, and each row in `orders` records a customer buying a quantity of one product.
+- Calculate each sample order's total from its quantity and product price. Sum the stored order totals to calculate revenue.
+- **Check** that initialization creates and seeds the database, foreign keys reject invalid orders, joins work, sales totals are correct, and a second initialization leaves the data intact.
+
+## Phase 3 — Build the FastAPI backend
+
+- Add endpoints for server health, customers, products, orders, dashboard totals, and basic database information.
+- Reuse the seeded database with read-only SQLite connections. Add pagination to the list endpoints and allow requests from the local Vite development origin.
+- **Check** the six endpoints in FastAPI's interactive docs. Test pagination, incorrect requests, and database errors with a separate test database.
+
+## Phase 4 — Natural language to SQL engine (complete)
+
+- `POST /api/query` matches eight example questions to fixed SQL templates and suggests supported questions when there is no match.
+- SQLGlot validates a single read-only SQLite `SELECT`, including ordinary SELECT-based CTEs. The executor opens SQLite in read-only and `query_only` modes and caps the response at 100 rows.
+- **Verified** the eight questions, SQL rejection, result limits, empty results, and API errors. The Phase 2 and Phase 3 tests also pass.
+
+## Phase 5 — React frontend development (complete)
+
+- Build a responsive React dashboard with Vite, Tailwind CSS, and Axios.
+- Show live totals and paginated lists of customers, products, and orders.
+- Let users select an example or type a question, then show the generated SQL and a results table. Include loading, empty-result, and error states.
+- **Verified** the production build and Chrome checks for live totals, record pagination, SQL results, loading, empty results, errors, retry, and mobile layout.
+
+## Phase 6 — Dashboard analytics and data visualizations (complete)
+
+- Display a monthly revenue line chart, a revenue-by-category donut chart, and a top-five-products bar chart with Recharts. Keep the live KPI cards.
+- Reuse the existing read-only query API for all three reports and document the calculations and setup commands in the README.
+- **Verified** the aggregate values against the sample order records, empty API reports in a separate SQLite database, the production build, and desktop and mobile Chrome checks.
+
+## Phase 7 — Ollama local AI integration (implemented)
+
+- Enable Ollama through environment settings. Supply the sample schema and ask the model for a structured SQL response.
+- Use the existing SQL validator and read-only executor for both engines. Keep fixed templates for dashboard charts and use them as a fallback when Ollama is unavailable.
+- **Verified** the backend suite, production build, and browser workflow with a temporary Ollama-compatible HTTP service. Follow the README to check generation with a downloaded local model.
+
+## Phase 8 — End-to-end testing and quality assurance (complete)
+
+- Keep the existing unittest suite and add integration checks for the query flow over HTTP, malformed requests, SQL rejection, and model fallback.
+- Run Playwright against isolated Vite and FastAPI servers with temporary SQLite data and a deterministic Ollama test server.
+- **Verified** 53 backend tests, 10 Playwright tests across desktop, tablet, and mobile layouts, and the frontend production build. The README documents the Windows commands.
+
+## Phase 9 — Local release and portfolio demo (complete)
+
+- Serve the built dashboard and existing API from one localhost address. Preserve the two-server Vite development workflow.
+- Add release tests for static assets, API and Swagger routing, missing builds, and the browser query flow.
+- Document Windows setup and a portfolio walkthrough with a screenshot of the running app.
+- **Verified** 60 backend tests, 12 Playwright tests, the production build, both launch modes, and Vite preview. Live local Ollama also returned the expected results for two sample questions.

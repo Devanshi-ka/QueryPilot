@@ -1,0 +1,46 @@
+import axios from 'axios'
+
+const baseURL = import.meta.env.DEV
+  ? import.meta.env.VITE_API_BASE_URL?.trim() || 'http://127.0.0.1:8000/api'
+  : '/api'
+
+const api = axios.create({
+  baseURL,
+  timeout: 10_000,
+})
+
+export async function getDashboardStats(signal) {
+  const response = await api.get('/dashboard/stats', { signal })
+  return response.data
+}
+
+export async function getRecords(collection, limit, offset, signal) {
+  const response = await api.get(`/${collection}`, { params: { limit, offset }, signal })
+  return response.data
+}
+
+export async function runQuestion(question, signal, engine) {
+  const response = await api.post('/query', { question }, {
+    signal,
+    params: { engine },
+    timeout: engine === 'mock' ? 10_000 : 75_000,
+  })
+  return { ...response.data, engine: response.headers['x-querypilot-engine'] }
+}
+
+export function getErrorMessage(error) {
+  if (!axios.isAxiosError(error)) return 'Something went wrong. Please try again.'
+  if (error.code === 'ECONNABORTED') return 'The request timed out. Please try again.'
+  if (!error.response) return 'Could not reach the backend. Start FastAPI and try again.'
+
+  const { status } = error.response
+  if (status === 400) {
+    return 'That question is currently unsupported. Try one of the example questions.'
+  }
+  if (status === 422) return 'Enter a question between 1 and 500 characters.'
+  if ((status === 502 || status === 503) && typeof error.response.data?.error === 'string') {
+    return error.response.data.error
+  }
+  if (status === 503) return 'The sample database is unavailable. Make sure it is initialized and try again.'
+  return 'The backend could not complete the request. Please try again.'
+}

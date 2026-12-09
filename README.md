@@ -1,0 +1,277 @@
+# QueryPilot
+
+QueryPilot is a learning and portfolio project for exploring sample sales data with plain-English questions. The React dashboard shows sales totals and charts, lets you browse the sample data, and displays generated SQL and query results in tables.
+
+## Quick Start on Windows
+
+Install Python 3.12 or newer, Node.js 22.12 or newer with npm, and either download and extract the project ZIP or clone the project using its repository URL. Open a new PowerShell window in the extracted or cloned QueryPilot folder. [Python for Windows](https://www.python.org/downloads/windows/) · [Node.js downloads](https://nodejs.org/en/download)
+
+If you're cloning, replace the example text with the repository URL, then open the cloned folder.
+
+```powershell
+$repositoryUrl = 'PASTE_THE_QUERYPILOT_REPOSITORY_URL_HERE'
+git clone $repositoryUrl QueryPilot
+Set-Location .\QueryPilot
+```
+
+From the QueryPilot folder, create a virtual environment, install the dependencies, and seed the sample database. Build the frontend, then start FastAPI in mock mode.
+
+```powershell
+python --version
+node --version
+npm.cmd --version
+python -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r backend/requirements.txt
+.\.venv\Scripts\python.exe -m backend.database.seed
+Set-Location .\frontend
+npm.cmd ci
+npm.cmd run build
+Set-Location ..
+$env:QUERY_PILOT_AI = 'mock'
+.\.venv\Scripts\python.exe -m uvicorn backend.app.main:app --host 127.0.0.1 --port 8000
+```
+
+Open [QueryPilot](http://127.0.0.1:8000/) for the dashboard or [Swagger UI](http://127.0.0.1:8000/docs) to try the API. For later runs, start FastAPI with the last two commands from the project folder. Press **Ctrl+C** to stop it. Rebuild after changing frontend code.
+
+## Features and architecture
+
+- **Dashboard** shows customer, product, order, and revenue totals, plus three charts for sample sales.
+- **Query workspace** accepts plain-English questions and shows generated SQL and results. Customers, Products, and Orders also have paginated views.
+- **SQL safety** checks generated SQL with SQLGlot and runs allowed queries against a read-only SQLite connection.
+
+React uses Axios to call FastAPI, which selects the mock templates or local Ollama for interactive questions. FastAPI validates the generated SQL, reads SQLite, and returns JSON for the table or chart. In the local release, FastAPI also serves the HTML, JavaScript, CSS, and other built assets from `frontend/dist`. The browser loads the dashboard and API from the same address.
+
+## Example questions
+
+| Question | Expected result |
+| --- | --- |
+| Show all customers. | A table of customer records |
+| Show all products. | A table of product records |
+| Show all orders. | A table of order records |
+| Calculate total sales. | Total sales in whole rupees |
+| Show the top 5 products by revenue. | Up to five products ranked by revenue |
+| Show monthly sales. | Revenue grouped by month |
+| Find customers with the most orders. | Up to five customers ranked by order count |
+| Show revenue by product category. | Total revenue for each product category |
+
+## Natural language to SQL
+
+Natural language to SQL means turning a question such as “Show monthly sales” into a database query. The default mock engine maps supported phrases to fixed SQL templates. In Ollama mode, FastAPI sends the question and the sample database schema to a downloaded local model, which proposes a SQLite query. When Ollama or the selected model is unavailable, supported example questions fall back to their mock templates.
+
+SQLGlot parses the generated statement using the SQLite dialect. The validator checks the full query, including subqueries and ordinary SELECT-based common table expressions (CTEs). It accepts a single `SELECT` over the sample data and rejects writes, administrative commands, extra statements, unapproved tables, and unsupported SQL features such as recursive CTEs.
+
+After validation, the executor opens SQLite in read-only mode and enables SQLite's `query_only` setting. SQLite also checks which tables and functions the query may use. The executor returns at most 100 rows and flags truncated results. The React dashboard uses the returned column names and rows to build its results table.
+
+The stack is React with Vite, Tailwind CSS, Axios, Recharts, FastAPI, SQLite, and SQLGlot. Ollama runs the optional local AI mode. QueryPilot needs no paid AI service or API key.
+
+## Project layout
+
+| Path | Purpose |
+| --- | --- |
+| `frontend/package.json` and `package-lock.json` | Frontend scripts, dependency list, and exact installed versions |
+| `frontend/vite.config.js` | Configures React, Tailwind CSS, and the local development server |
+| `frontend/playwright.config.js` and `frontend/tests/e2e/` | Start isolated test servers and run the browser checks |
+| `frontend/.env.example` | Optional frontend API base URL setting |
+| `frontend/src/App.jsx` | Dashboard layout and sidebar navigation |
+| `frontend/src/components/` | Overview cards, query form, record pages, state messages, and shared table |
+| `frontend/src/components/Analytics.jsx` and `RevenueCharts.jsx` | Fetch the three analytics reports and render the Recharts visualizations |
+| `frontend/src/api.js` | Shared Axios configuration, API calls, and friendly error messages |
+| `frontend/src/useApiData.js` | Loading, retry, and request cleanup for the dashboard and record pages |
+| `frontend/src/format.js` and `styles.css` | Display formatting, Tailwind theme, and shared styles |
+| `backend/` | Python API and SQLite code |
+| `backend/app/main.py` | Registers the API routes and serves the local dashboard build |
+| `backend/app/config.py` | API title, allowed frontend origins, and Ollama environment settings |
+| `backend/app/routes.py` | The six GET endpoints and their predefined SQL queries |
+| `backend/app/query_routes.py` | The `POST /api/query` request, response, and error handling |
+| `backend/app/question_to_sql.py` | Supported question patterns and their SQL templates |
+| `backend/app/ollama_service.py` | Sends the schema and question to Ollama and reads its structured SQL response |
+| `backend/data/querypilot.db` | Generated SQLite database, ignored by Git |
+| `backend/database/connection.py` | Opens SQLite connections, enables foreign keys, and supports read-only access |
+| `backend/database/queries.py` | Runs predefined queries over a read-only connection and turns SQLite rows into dictionaries |
+| `backend/database/sql_validation.py` | Parses and checks generated SQL before execution |
+| `backend/database/sql_execution.py` | Executes validated SQL in read-only mode and caps the returned rows |
+| `backend/database/schema.sql` | Defines the tables, relationships, and constraints |
+| `backend/database/seed.py` | Creates the database and loads repeatable fictional data |
+| `backend/tests/test_database.py` | Verifies database creation, constraints, joins, totals, and repeat initialization using temporary databases |
+| `backend/tests/test_api.py` | Uses FastAPI's TestClient to check endpoints without starting a server |
+| `backend/tests/test_query.py` | Tests question matching, SQL validation, read-only execution, and the query API |
+| `backend/tests/test_ollama.py` | Tests model responses, validation, connection failures, and mock fallback without requiring Ollama |
+| `backend/tests/test_integration.py` | Exercises the FastAPI route, SQLite, and Ollama's HTTP contract together |
+| `backend/tests/test_release.py` and `frontend/tests/e2e/release.spec.js` | Verify FastAPI serves the built dashboard, API, and mock query flow |
+| `backend/tests/ollama_fixture.py` and `backend/tests/e2e_server.py` | Provide a small local Ollama test server and a test-only FastAPI entry point |
+| `backend/requirements.txt` | Lists FastAPI, Uvicorn, SQLGlot, and HTTPX2 |
+| `README.md` | Project overview and current setup instructions |
+| `PROJECT_PLAN.md` | Build order and checks for each phase |
+| `.gitignore` | Keeps local environments, dependencies, and generated files out of Git |
+| `AGENTS.md` | Scope, SQL safety rules, and coding instructions for contributors and coding assistants |
+
+## Sample database
+
+The SQLite database contains 24 fictional customers from 22 Indian cities, 18 products, and 90 orders from January through June 2025. Product categories are Electronics, Fashion, Books, and Home Appliances.
+
+| Table | What it stores |
+| --- | --- |
+| `customers` | A customer ID, name, unique email, city, and registration date |
+| `products` | A product ID, name, category, unit price in whole rupees, and stock quantity |
+| `orders` | An order ID, customer ID, product ID, quantity, order date, and sales total in whole rupees |
+
+Each order is a purchase of one product and can include several units. One customer can place many orders, and one product can appear in many orders. Foreign keys require every order to reference an existing customer and product. When seeding, the script multiplies the product price by the quantity and stores the result in `orders.total_amount`, so later price changes do not change historical revenue.
+
+## Run in development on Windows PowerShell
+
+After installing dependencies and seeding SQLite in Quick Start, start FastAPI from the project folder in the first terminal.
+
+```powershell
+$env:QUERY_PILOT_AI = 'mock'
+.\.venv\Scripts\python.exe -m uvicorn backend.app.main:app --host 127.0.0.1 --port 8000
+```
+
+In a second PowerShell window, start Vite from the project folder.
+
+```powershell
+Set-Location .\frontend
+npm.cmd run dev
+```
+
+Open [the development dashboard](http://127.0.0.1:5173/). Vite updates the interface as you edit it. In development the frontend calls `http://127.0.0.1:8000/api` by default. For a different backend port, set `VITE_API_BASE_URL` in `frontend/.env.local` (including `/api`) and restart Vite. The local release uses relative `/api` URLs.
+
+## Enable local AI with Ollama on Windows
+
+Install Ollama from its [official Windows download page](https://ollama.com/download/windows) or run the installer from PowerShell.
+
+```powershell
+$installer = Join-Path $env:TEMP 'OllamaSetup.exe'
+Invoke-WebRequest -Uri 'https://ollama.com/download/OllamaSetup.exe' -OutFile $installer
+Start-Process -FilePath $installer -Wait
+```
+
+Open a new PowerShell window after installation. The Windows app usually starts Ollama in the background. Quit it from the system tray before running the following commands if you want to start a server with cloud features disabled. Keep this window open. See [Ollama's local-only settings](https://docs.ollama.com/faq#how-can-i-disable-ollamas-cloud-features).
+
+```powershell
+$env:OLLAMA_NO_CLOUD = '1'
+ollama serve
+```
+
+In another PowerShell window, download [Qwen2.5-Coder 1.5B](https://ollama.com/library/qwen2.5-coder:1.5b), a roughly 1 GB starter model. Then start FastAPI from the QueryPilot folder. If a backend is already running, restart it so it picks up these settings.
+
+```powershell
+ollama pull qwen2.5-coder:1.5b
+ollama list
+$env:QUERY_PILOT_AI = 'ollama'
+$env:OLLAMA_URL = 'http://127.0.0.1:11434'
+$env:OLLAMA_MODEL = 'qwen2.5-coder:1.5b'
+.\.venv\Scripts\python.exe -m uvicorn backend.app.main:app --host 127.0.0.1 --port 8000
+```
+
+Open the built dashboard at [the local release address](http://127.0.0.1:8000/), or use the Vite terminal for development. In **Query workspace**, try “How many orders were placed in January 2025?” The sample database has 15. A successful model response is marked **Generated by Ollama**. To return to the template-only demo, set `$env:QUERY_PILOT_AI = 'mock'` and restart FastAPI.
+
+The first model request can take longer while the model loads. Use `ollama list` to check that the model name matches `OLLAMA_MODEL`. If Ollama is unreachable, a matching template can still answer an example question. If the model returns invalid or unsafe SQL, QueryPilot rejects it and asks you to rephrase.
+
+## Dashboard analytics
+
+| Visualization | Calculation |
+| --- | --- |
+| Monthly revenue line chart | Group orders by the year and month in `order_date`. Sum `orders.total_amount` for each month that has orders. |
+| Revenue by category donut chart | Join orders to products and sum order totals by category. Each percentage is the category's revenue divided by the sum of category revenue. |
+| Top 5 products bar chart | Join orders to products, sum order totals per product, and take the five highest totals. Product ID breaks ties. |
+| KPI cards | Count customers, products, and orders. Sum the stored order totals for overall revenue. |
+
+The charts use `POST /api/query?engine=mock` with the three fixed analytics templates. The charts have predictable column names and calculations even when interactive questions use Ollama. The KPI cards continue to use `GET /api/dashboard/stats`. Revenue labels and tooltips display whole Indian rupees.
+
+Compare the charts with the results from **Show monthly sales**, **Show revenue by product category**, and **Show the top 5 products by revenue** in the query workspace. The sample dashboard shows six monthly points, four categories, and five products. The monthly and category totals each add up to ₹2,40,147.
+
+## Portfolio demo walkthrough
+
+1. Open the dashboard and explain how the KPI cards summarize 24 customers, 18 products, 90 orders, and ₹2,40,147 in revenue.
+2. Hover over the monthly chart to show a rupee amount. Use the category and product charts to explain which groups contributed the most.
+3. Open **Query workspace**, type **Calculate total sales.**, and select **Generate Query**. Point out the `SUM(total_amount)` in the generated SQL and the ₹2,40,147 result.
+4. Explain that SQLGlot checks for one permitted read-only `SELECT` before SQLite executes it. SQLite also opens the database in read-only mode.
+5. Explain that Ollama can generate a new query from the question and database schema. If Ollama is available, ask **How many orders were placed in January 2025?** and look for **Generated by Ollama**. The sample data contains 15 January orders.
+6. To show fallback, leave FastAPI in Ollama mode, stop Ollama, and ask **Calculate total sales.** again. The matching mock template returns the same result and the interface labels the fallback.
+
+![QueryPilot dashboard with live KPI cards and revenue charts](docs/querypilot-dashboard.png)
+
+## API endpoints
+
+| Endpoint | Response |
+| --- | --- |
+| `GET /api/health` | Reports whether the API is running, even if SQLite is unavailable |
+| `GET /api/customers` | A page of customer records |
+| `GET /api/products` | A page of product records |
+| `GET /api/orders` | A page of orders, with customer and product IDs |
+| `GET /api/dashboard/stats` | Total customers, products, orders, and revenue in whole rupees |
+| `GET /api/database/info` | The database engine and the QueryPilot table names found in SQLite |
+| `POST /api/query` | Turns a supported question into SQL and returns its results |
+
+List responses include `items`, `limit`, and `offset`. The default page has up to 20 records. Set `limit` from 1 to 100 and use `offset` to skip rows. For example, view the [second page of five customers](http://127.0.0.1:8000/api/customers?limit=5&offset=5). Invalid pagination returns HTTP 422. If SQLite cannot open or read the database, the affected endpoint returns HTTP 503 with a short error message.
+
+The API allows browser requests from the local Vite frontend at `http://localhost:5173` or `http://127.0.0.1:5173`.
+
+## Try the query API on Windows PowerShell
+
+Keep Uvicorn running and open another PowerShell window. Send a question as JSON.
+
+```powershell
+$body = @{ question = 'Calculate total sales.' } | ConvertTo-Json
+Invoke-RestMethod -Method Post -Uri http://127.0.0.1:8000/api/query -ContentType 'application/json' -Body $body | ConvertTo-Json -Depth 8
+```
+
+You can also open [Swagger UI](http://127.0.0.1:8000/docs), select **POST /api/query**, choose **Try it out**, and enter `{"question":"Show monthly sales."}`.
+
+A successful response contains the original `question`, the validated `sql`, `columns`, `rows`, `row_count`, `status`, `truncated`, and `error`. Each row is an array in the same order as `columns`. An empty result still includes its column names. Unsupported questions return HTTP 400 with example questions, and invalid request bodies return HTTP 422. Rejected mock SQL returns HTTP 500.
+
+Inspect the `X-QueryPilot-Engine` response header to see whether a successful result came from `ollama`, `mock`, or `mock-fallback`. An unusable model response or rejected model query returns HTTP 502. HTTP 503 covers SQLite failures and cases where the local model is unavailable and no mock template matches.
+
+## Run the tests
+
+From the project folder, after installing the backend dependencies, run the entire Python suite with unittest. It covers all seven API routes, SQL validation, read-only SQLite, and the local Ollama HTTP contract.
+
+```powershell
+.\.venv\Scripts\python.exe -m unittest discover -s backend/tests -v
+```
+
+The Python tests create temporary databases. The Ollama tests use simulated responses or a deterministic local HTTP server. You can run the suite without starting Uvicorn or downloading a model.
+
+### Browser tests and production build on Windows
+
+From the project folder, install the locked frontend dependencies and Playwright's Chromium browser, then run the build and browser suite.
+
+```powershell
+Set-Location .\frontend
+npm.cmd ci
+npm.cmd exec -- playwright install chromium
+npm.cmd run build
+npm.cmd run test:e2e
+```
+
+If Chrome is already installed, you can set `$env:PLAYWRIGHT_CHANNEL = 'chrome'` and skip the Chromium download. The build command creates the assets needed for the release tests. Playwright starts isolated development servers on ports 55173 and 58108 and a single release server on port 58109. The tests use temporary SQLite data, simulated Ollama responses for the development flow, and mock mode for the release flow.
+
+View the test results in PowerShell or open the HTML report from the frontend folder.
+
+```powershell
+npm.cmd exec -- playwright show-report
+```
+
+## Troubleshooting
+
+| Symptom | What to do |
+| --- | --- |
+| PowerShell cannot find `python` or `node` | Install the missing tool and reopen PowerShell. If you have the Windows Python launcher, use `py -m venv .venv`. |
+| The dashboard reports a missing build | Run `npm.cmd ci` and `npm.cmd run build` inside `frontend`, then restart FastAPI from the project folder. |
+| The dashboard reports a database error | From the project folder run `.\.venv\Scripts\python.exe -m backend.database.seed` and reload. The seed command can be rerun without replacing existing records. |
+| Port 8000 or 5173 is already in use | Stop the earlier QueryPilot server with **Ctrl+C** in its terminal. For the one-server release, you can also pass a different `--port` to Uvicorn and open that address. |
+| pip 24.0 reports `CERTIFICATE_VERIFY_FAILED` | From the project folder run `.\.venv\Scripts\python.exe -m pip --use-feature=truststore install -r backend/requirements.txt`. |
+| A new question fails in Ollama mode | Run `ollama list`, check `OLLAMA_MODEL`, and make sure Ollama is running locally. Try a supported example to check mock fallback. |
+
+## Explore the sample data
+
+The sample orders add up to **203 units sold** and **₹240,147 in revenue**. For example, this SQL groups the stored revenue by month.
+
+```sql
+SELECT substr(order_date, 1, 7) AS month, SUM(total_amount) AS revenue_rupees
+FROM orders
+GROUP BY month
+ORDER BY month;
+```
+
+See [PROJECT_PLAN.md](PROJECT_PLAN.md) for the remaining phases.

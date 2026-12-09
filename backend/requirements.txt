@@ -1,0 +1,5 @@
+fastapi>=0.165.2,<1
+uvicorn>=0.30,<1
+sqlglot>=30.38,<31
+# HTTP client for local Ollama and FastAPI's TestClient.
+httpx2>=2.18,<3
