@@ -1,0 +1,20 @@
+{
+  "services": [
+    {
+      "type": "web",
+      "name": "querypilot",
+      "runtime": "python",
+      "plan": "free",
+      "branch": "main",
+      "autoDeployTrigger": "off",
+      "healthCheckPath": "/api/dashboard/stats",
+      "buildCommand": "python -m pip install -r backend/requirements.txt && npm --prefix frontend ci --include=dev && npm --prefix frontend run build",
+      "startCommand": "test -s frontend/dist/index.html && test -d frontend/dist/assets && python -m backend.database.seed && exec python -m uvicorn backend.app.main:app --host 0.0.0.0 --port \"$PORT\" --workers 1",
+      "envVars": [
+        { "key": "QUERY_PILOT_AI", "value": "mock" },
+        { "key": "QUERY_PILOT_PUBLIC_DEMO", "value": "1" },
+        { "key": "NODE_VERSION", "value": "24.15.0" }
+      ]
+    }
+  ]
+}

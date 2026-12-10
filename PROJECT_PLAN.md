@@ -58,3 +58,11 @@ Build one phase at a time. Each phase ends with a small check you can run and ex
 - Add release tests for static assets, API and Swagger routing, missing builds, and the browser query flow.
 - Document Windows setup and a portfolio walkthrough with a screenshot of the running app.
 - **Verified** 60 backend tests, 12 Playwright tests, the production build, both launch modes, and Vite preview. Live local Ollama also returned the expected results for two sample questions.
+
+## Phase 10 — Public deployment preparation
+
+- Prepare one Render Free Web Service in mock mode and seed the fictional SQLite database on startup.
+- Add public query request limits, deployment checks, and portfolio documentation.
+- Give the three fixed chart reports a separate public quota. Limit interactive request bodies to 8 KiB and five seconds per upload.
+- Local validation passed with 70 backend tests, 14 browser tests, and a production frontend build. A clean Linux run and the first Render deployment remain pending.
+- After approval, deploy the reviewed branch changes and verify the public HTTPS URL and startup behavior.

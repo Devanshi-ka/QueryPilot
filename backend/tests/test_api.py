@@ -154,6 +154,7 @@ class ApiTests(unittest.TestCase):
                 "/api/products",
                 "/api/orders",
                 "/api/dashboard/stats",
+                "/api/dashboard/charts/{chart}",
                 "/api/database/info",
                 "/api/query",
             },

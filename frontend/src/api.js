@@ -14,6 +14,11 @@ export async function getDashboardStats(signal) {
   return response.data
 }
 
+export async function getDashboardChart(chart, signal) {
+  const response = await api.get(`/dashboard/charts/${chart}`, { signal })
+  return response.data
+}
+
 export async function getRecords(collection, limit, offset, signal) {
   const response = await api.get(`/${collection}`, { params: { limit, offset }, signal })
   return response.data
@@ -38,6 +43,10 @@ export function getErrorMessage(error) {
     return 'That question is currently unsupported. Try one of the example questions.'
   }
   if (status === 422) return 'Enter a question between 1 and 500 characters.'
+  if ([408, 413, 429].includes(status)) {
+    const detail = error.response.data?.detail
+    return typeof detail === 'string' && detail ? detail : 'Please wait and try again.'
+  }
   if ((status === 502 || status === 503) && typeof error.response.data?.error === 'string') {
     return error.response.data.error
   }

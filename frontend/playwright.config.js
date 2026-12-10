@@ -52,6 +52,7 @@ export default defineConfig({
       env: {
         QUERY_PILOT_AI: 'mock',
         QUERY_PILOT_TEST_ENGINE: 'mock',
+        QUERY_PILOT_TEST_PUBLIC_DEMO: '1',
         QUERY_PILOT_TEST_ORIGIN: release,
         QUERY_PILOT_TEST_API_PORT: String(releasePort),
       },

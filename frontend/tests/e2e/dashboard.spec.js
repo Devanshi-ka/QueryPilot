@@ -103,19 +103,11 @@ test('backend connection failure shows an error and retry reloads the dashboard'
 })
 
 test('an empty monthly report displays a message and keeps the other charts', async ({ page }) => {
-  await page.route(queryEndpoint, async (route) => {
-    const request = route.request()
-    if (
-      request.method() === 'POST'
-      && request.postDataJSON().question === 'Show monthly sales.'
-    ) {
-      await route.fulfill({
-        json: { status: 'success', columns: ['month', 'revenue'], rows: [], row_count: 0 },
-        headers: { 'Access-Control-Allow-Origin': request.headers().origin },
-      })
-      return
-    }
-    await route.continue()
+  await page.route('**/api/dashboard/charts/monthly-revenue', async (route) => {
+    await route.fulfill({
+      json: { columns: ['month', 'revenue'], rows: [] },
+      headers: { 'Access-Control-Allow-Origin': route.request().headers().origin },
+    })
   })
   await page.goto('/')
 

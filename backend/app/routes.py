@@ -1,15 +1,25 @@
 """Read-only HTTP endpoints for the sample sales data."""
 
-from typing import Annotated
+from typing import Annotated, Literal
 
-from fastapi import APIRouter, Query, Request
+from fastapi import APIRouter, HTTPException, Query, Request
 
 from backend.database.queries import fetch_rows
+from backend.database.sql_execution import SQLExecutionError, execute_select
+from backend.database.sql_validation import SQLValidationError
+
+from .question_to_sql import SQL_BY_QUESTION
 
 
 router = APIRouter(prefix="/api")
 Limit = Annotated[int, Query(ge=1, le=100)]
 Offset = Annotated[int, Query(ge=0, le=2**63 - 1)]
+ChartName = Literal["monthly-revenue", "revenue-by-category", "top-products"]
+CHART_SQL = {
+    "monthly-revenue": SQL_BY_QUESTION["show monthly sales"],
+    "revenue-by-category": SQL_BY_QUESTION["show revenue by product category"],
+    "top-products": SQL_BY_QUESTION["show the top 5 products by revenue"],
+}
 
 
 def read_page(request: Request, sql: str, limit: int, offset: int) -> dict:
@@ -85,6 +95,18 @@ def dashboard_stats(request: Request) -> dict[str, int]:
         """,
     )
     return rows[0]
+
+
+@router.get("/dashboard/charts/{chart}")
+def dashboard_chart(request: Request, chart: ChartName) -> dict:
+    """Return one of the fixed dashboard reports."""
+    try:
+        result = execute_select(request.app.state.database_path, CHART_SQL[chart])
+    except SQLValidationError as error:
+        raise HTTPException(status_code=500, detail="The chart query was rejected.") from error
+    except SQLExecutionError as error:
+        raise HTTPException(status_code=503, detail="The sample database is unavailable.") from error
+    return {"columns": result.columns, "rows": result.rows}
 
 
 @router.get("/database/info")

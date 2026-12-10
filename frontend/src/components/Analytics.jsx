@@ -1,5 +1,5 @@
 import { useCallback } from 'react'
-import { runQuestion } from '../api.js'
+import { getDashboardChart } from '../api.js'
 import { useApiData } from '../useApiData.js'
 import { ErrorNotice, LoadingMessage } from './Feedback.jsx'
 import { CategoryRevenue, MonthlyRevenue, TopProducts } from './RevenueCharts.jsx'
@@ -8,37 +8,37 @@ const charts = [
   {
     title: 'Monthly revenue',
     description: 'Sales grouped by order month.',
-    question: 'Show monthly sales.',
+    chart: 'monthly-revenue',
     labelColumn: 'month',
     Chart: MonthlyRevenue,
   },
   {
     title: 'Revenue by category',
     description: 'Each category’s share of total revenue.',
-    question: 'Show revenue by product category.',
+    chart: 'revenue-by-category',
     labelColumn: 'category',
     Chart: CategoryRevenue,
   },
   {
     title: 'Top 5 products',
     description: 'Products ranked by total revenue.',
-    question: 'Show the top 5 products by revenue.',
+    chart: 'top-products',
     labelColumn: 'product_name',
     Chart: TopProducts,
     wide: true,
   },
 ]
 
-function ChartCard({ title, description, question, labelColumn, Chart, wide }) {
+function ChartCard({ title, description, chart, labelColumn, Chart, wide }) {
   const load = useCallback(async (signal) => {
-    const { columns, rows } = await runQuestion(question, signal, 'mock')
+    const { columns, rows } = await getDashboardChart(chart, signal)
     const labelIndex = columns.indexOf(labelColumn)
     const revenueIndex = columns.indexOf('revenue')
     if (labelIndex === -1 || revenueIndex === -1) {
       throw new Error('The analytics response is missing required columns.')
     }
     return rows.map((row) => ({ label: row[labelIndex], revenue: row[revenueIndex] }))
-  }, [question, labelColumn])
+  }, [chart, labelColumn])
 
   const { data, loading, error, retry } = useApiData(load)
 

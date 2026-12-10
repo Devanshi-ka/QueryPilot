@@ -22,7 +22,11 @@ def main():
         database = Path(directory) / "test.db"
         initialize_database(database)
         with patch("backend.app.main.FRONTEND_ORIGINS", (origin,)):
-            app = create_app(database, ollama=OllamaService(settings) if settings else None)
+            app = create_app(
+                database,
+                ollama=OllamaService(settings) if settings else None,
+                public_demo=environ.get("QUERY_PILOT_TEST_PUBLIC_DEMO") == "1",
+            )
         uvicorn.run(app, host="127.0.0.1", port=port)
 
 

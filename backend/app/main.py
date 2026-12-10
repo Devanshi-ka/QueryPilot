@@ -1,6 +1,7 @@
 """FastAPI entry point for QueryPilot."""
 
 import sqlite3
+from os import getenv
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, Request
@@ -12,6 +13,7 @@ from backend.database.connection import DATABASE_PATH
 
 from .config import APP_TITLE, FRONTEND_ORIGINS, QUERY_ENGINE_HEADER, get_ollama_settings
 from .ollama_service import OllamaService
+from .query_limits import PublicQueryLimits
 from .query_routes import router as query_router
 from .routes import router
 
@@ -24,11 +26,14 @@ def create_app(
     *,
     ollama: OllamaService | None = None,
     frontend_dist: Path = FRONTEND_DIST,
+    public_demo: bool = False,
 ) -> FastAPI:
     """Create the API and serve the frontend build when it is available."""
     app = FastAPI(title=APP_TITLE)
     app.state.database_path = db_path
     app.state.ollama = ollama
+    if public_demo:
+        app.add_middleware(PublicQueryLimits)
     app.add_middleware(
         CORSMiddleware,
         allow_origins=FRONTEND_ORIGINS,
@@ -66,4 +71,10 @@ def create_app(
 
 
 ollama_settings = get_ollama_settings()
-app = create_app(ollama=OllamaService(ollama_settings) if ollama_settings else None)
+public_demo = getenv("QUERY_PILOT_PUBLIC_DEMO") == "1"
+if public_demo and ollama_settings is not None:
+    raise ValueError("The public demo requires QUERY_PILOT_AI=mock.")
+app = create_app(
+    ollama=OllamaService(ollama_settings) if ollama_settings else None,
+    public_demo=public_demo,
+)
