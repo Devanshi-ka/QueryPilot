@@ -5,7 +5,7 @@
       "name": "querypilot",
       "runtime": "python",
       "plan": "free",
-      "branch": "main",
+      "branch": "phase-10-deployment-prep",
       "autoDeployTrigger": "off",
       "healthCheckPath": "/api/dashboard/stats",
       "buildCommand": "python -m pip install -r backend/requirements.txt && npm --prefix frontend ci --include=dev && npm --prefix frontend run build",

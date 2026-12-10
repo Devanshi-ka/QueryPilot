@@ -25,7 +25,7 @@ class DeploymentTests(unittest.TestCase):
             "name": "querypilot",
             "runtime": "python",
             "plan": "free",
-            "branch": "main",
+            "branch": "phase-10-deployment-prep",
             "autoDeployTrigger": "off",
             "healthCheckPath": "/api/dashboard/stats",
         }.items():
