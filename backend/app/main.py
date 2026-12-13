@@ -16,6 +16,7 @@ from .ollama_service import OllamaService
 from .query_limits import PublicQueryLimits
 from .query_routes import router as query_router
 from .routes import router
+from .upload_routes import router as upload_router
 
 
 FRONTEND_DIST = Path(__file__).resolve().parents[2] / "frontend" / "dist"
@@ -50,6 +51,7 @@ def create_app(
 
     app.include_router(router)
     app.include_router(query_router)
+    app.include_router(upload_router)
 
     frontend_index = frontend_dist / "index.html"
     frontend_assets = frontend_dist / "assets"

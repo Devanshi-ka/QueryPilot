@@ -105,4 +105,9 @@
   .data-table tbody tr:hover {
     @apply bg-canvas/60;
   }
+
+  .csv-preview th,
+  .csv-preview td {
+    @apply min-w-32 max-w-64 whitespace-pre-wrap [overflow-wrap:anywhere];
+  }
 }

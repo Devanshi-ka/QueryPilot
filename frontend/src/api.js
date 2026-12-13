@@ -24,6 +24,24 @@ export async function getRecords(collection, limit, offset, signal) {
   return response.data
 }
 
+export async function validateCsv(file, signal) {
+  const form = new FormData()
+  form.append('file', file)
+  const response = await api.post('/uploads/csv/validate', form, { signal, timeout: 45_000 })
+  return response.data
+}
+
+export function getUploadError(error) {
+  if (!axios.isAxiosError(error)) return 'The CSV could not be uploaded. Please try again.'
+  if (error.code === 'ECONNABORTED') return 'The upload timed out. Please try again.'
+  if (!error.response) return 'Could not reach the backend. Check your connection and try again.'
+
+  const { status, data } = error.response
+  if (status === 413 && typeof data?.detail !== 'string') return 'The file exceeds the 5 MB limit.'
+  if ([400, 408, 413, 415, 429].includes(status) && typeof data?.detail === 'string') return data.detail
+  return 'The backend could not validate the CSV. Please try again.'
+}
+
 export async function runQuestion(question, signal, engine) {
   const response = await api.post('/query', { question }, {
     signal,

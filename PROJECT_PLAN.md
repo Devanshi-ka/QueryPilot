@@ -64,5 +64,12 @@ Build one phase at a time. Each phase ends with a small check you can run and ex
 - Prepare one Render Free Web Service in mock mode and seed the fictional SQLite database on startup.
 - Add public query request limits, deployment checks, and portfolio documentation.
 - Give the three fixed chart reports a separate public quota. Limit interactive request bodies to 8 KiB and five seconds per upload.
-- Local validation passed with 70 backend tests, 14 browser tests, and a production frontend build. A clean Linux run and the first Render deployment remain pending.
-- After approval, deploy the reviewed branch changes and verify the public HTTPS URL and startup behavior.
+- Local validation passed with 70 backend tests, 14 browser tests, and a production frontend build. A separate clean Linux run remains pending.
+- The first Render deployment was performed from `phase-10-deployment-prep` at `72e9374`. Public HTTPS verification remains pending. The last recorded check returned Render routing 404s.
+
+## Phase 11 — CSV upload and preview (verified locally)
+
+- Validate a single UTF-8 CSV and return metadata, column information, and its first ten data rows.
+- Add a file picker, drag-and-drop upload, validation feedback, and a responsive preview to the dashboard.
+- Keep uploaded rows in temporary memory for validation and preview. Preserve the sample database and query workflow.
+- **Verified** 101 backend tests, 22 Playwright tests, and the production frontend build.

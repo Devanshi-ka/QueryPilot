@@ -8,10 +8,13 @@ from time import monotonic
 from starlette.responses import JSONResponse
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
+from .upload_routes import CSV_UPLOAD_PATH
+
 
 MAX_QUERY_BODY_BYTES = 8 * 1024
 QUERIES_PER_MINUTE = 60
 CHARTS_PER_MINUTE = 120
+UPLOADS_PER_MINUTE = 10
 WINDOW_SECONDS = 60
 BODY_READ_SECONDS = 5
 
@@ -21,6 +24,7 @@ class PublicQueryLimits:
         self.app = app
         self.requests: deque[float] = deque()
         self.chart_requests: deque[float] = deque()
+        self.upload_requests: deque[float] = deque()
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] != "http":
@@ -28,12 +32,16 @@ class PublicQueryLimits:
             return
         is_query = scope["method"] == "POST" and scope["path"] == "/api/query"
         is_chart = scope["method"] == "GET" and scope["path"].startswith("/api/dashboard/charts/")
-        if not (is_query or is_chart):
+        is_upload = scope["method"] == "POST" and scope["path"] == CSV_UPLOAD_PATH
+        if is_query:
+            requests, limit = self.requests, QUERIES_PER_MINUTE
+        elif is_chart:
+            requests, limit = self.chart_requests, CHARTS_PER_MINUTE
+        elif is_upload:
+            requests, limit = self.upload_requests, UPLOADS_PER_MINUTE
+        else:
             await self.app(scope, receive, send)
             return
-
-        requests = self.requests if is_query else self.chart_requests
-        limit = QUERIES_PER_MINUTE if is_query else CHARTS_PER_MINUTE
         now = monotonic()
         while requests and requests[0] <= now - WINDOW_SECONDS:
             requests.popleft()
@@ -48,7 +56,7 @@ class PublicQueryLimits:
             return
 
         requests.append(now)
-        if is_chart:
+        if not is_query:
             await self.app(scope, receive, send)
             return
 

@@ -1,5 +1,5 @@
 import {
-  Database, LayoutDashboard, Package, ShoppingCart, Terminal, UsersRound,
+  Database, FileUp, LayoutDashboard, Package, ShoppingCart, Terminal, UsersRound,
 } from 'lucide-react'
 import { lazy, Suspense, useEffect, useState } from 'react'
 import { LoadingMessage } from './components/Feedback.jsx'
@@ -7,6 +7,7 @@ import Overview from './components/Overview.jsx'
 import QueryWorkspace from './components/QueryWorkspace.jsx'
 import RecordsPage from './components/RecordsPage.jsx'
 import Sidebar from './components/Sidebar.jsx'
+import UploadDataset from './components/UploadDataset.jsx'
 
 const Analytics = lazy(() => import('./components/Analytics.jsx'))
 
@@ -30,6 +31,10 @@ const pages = [
   {
     id: 'orders', label: 'Orders', icon: ShoppingCart,
     description: 'Browse order dates, quantities, and sales totals.',
+  },
+  {
+    id: 'upload', label: 'Upload Dataset', icon: FileUp,
+    description: 'Check a CSV file and preview its first 10 data rows.',
   },
 ]
 
@@ -82,7 +87,8 @@ export default function App() {
           <div hidden={!showWorkspace}>
             <QueryWorkspace />
           </div>
-          {!showWorkspace && <RecordsPage key={page.id} collection={page.id} title={page.label} />}
+          {page.id === 'upload' && <UploadDataset />}
+          {!showWorkspace && page.id !== 'upload' && <RecordsPage key={page.id} collection={page.id} title={page.label} />}
         </main>
       </div>
     </div>

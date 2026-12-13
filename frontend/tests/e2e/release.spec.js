@@ -52,6 +52,16 @@ test('a release question uses the same origin and shows SQL and results in mock 
   expect(errors).toEqual([])
 })
 
+test('the release serves CSV previews from the same origin', async ({ page, baseURL }) => {
+  await page.goto('/#upload')
+  const response = page.waitForResponse(`${baseURL}/api/uploads/csv/validate`)
+  await page.getByLabel('CSV file', { exact: true }).setInputFiles({
+    name: 'release.csv', mimeType: 'text/csv', buffer: Buffer.from('Name\nAda\n'),
+  })
+  expect((await response).status()).toBe(200)
+  await expect(page.getByRole('region', { name: 'CSV data preview' }).getByRole('cell', { name: 'Ada' })).toBeVisible()
+})
+
 test('the query workspace shows the rate limit while the dashboard still loads', async ({ page }) => {
   await page.goto('/#query')
   const responses = await Promise.all(
