@@ -4,7 +4,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-from fastapi import HTTPException, Request
+from fastapi import HTTPException, Request, Response
 from fastapi.testclient import TestClient
 
 from backend.app.csv_preview import MAX_FILE_BYTES
@@ -186,7 +186,7 @@ class CSVUploadTests(unittest.TestCase):
                 receive,
             )
             with self.assertRaises(HTTPException) as error:
-                await validate_csv(request)
+                await validate_csv(request, Response())
             self.assertEqual(error.exception.status_code, 413)
 
         asyncio.run(run())

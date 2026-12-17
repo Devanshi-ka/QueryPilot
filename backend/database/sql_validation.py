@@ -36,10 +36,10 @@ def _check_expression(node: exp.Expr) -> None:
     if isinstance(node, exp.Table) and (
         not isinstance(node.this, exp.Identifier) or node.db or node.catalog
     ):
-        raise SQLValidationError("Only unqualified sample tables or CTEs are supported.")
+        raise SQLValidationError("Only unqualified tables or CTEs are supported.")
 
 
-def validate_select(sql: str) -> str:
+def validate_select(sql: str, *, allowed_tables: frozenset[str] = SAMPLE_TABLES) -> str:
     """Return the parsed statement rendered as SQLite SQL, or reject it."""
     if len(sql) > 8_000:
         raise SQLValidationError("SQL is too long.")
@@ -54,11 +54,11 @@ def validate_select(sql: str) -> str:
             _check_expression(node)
 
         # A CTE reference resolves to another scope. Only physical tables need
-        # to match the sample table list, including ones inside a CTE.
+        # to match the allowlist, including ones inside a CTE.
         for scope in traverse_scope(statement):
             for _, source in scope.selected_sources.values():
-                if isinstance(source, exp.Table) and source.name.casefold() not in SAMPLE_TABLES:
-                    raise SQLValidationError("SQL references a table outside the sample data.")
+                if isinstance(source, exp.Table) and source.name.casefold() not in allowed_tables:
+                    raise SQLValidationError("SQL references a table outside the selected dataset.")
 
         return statement.sql(dialect="sqlite", comments=False, unsupported_level=ErrorLevel.RAISE)
     except (SqlglotError, RecursionError) as error:

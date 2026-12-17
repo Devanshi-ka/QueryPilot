@@ -26,7 +26,8 @@ test('keyboard Browse Files uploads a CSV and shows summary, columns, and ten ro
   await browse.press('Enter')
   await (await chooser).setFiles(fixture)
   try {
-    await expect(page.getByRole('status')).toHaveText('Uploading and validating CSV…')
+    await expect(page.getByRole('region', { name: 'CSV upload' }).getByRole('status'))
+      .toHaveText('Uploading and validating CSV…')
     await expect(browse).toBeDisabled()
   } finally {
     resumeUpload()

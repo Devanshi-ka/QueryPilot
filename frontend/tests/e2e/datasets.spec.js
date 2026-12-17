@@ -1,0 +1,257 @@
+import { expect, test } from '@playwright/test'
+
+const api = 'http://127.0.0.1:58108/api/datasets'
+const query = 'http://127.0.0.1:58108/api/query'
+const activeDataset = (page) => page.getByRole('combobox', { name: 'Active dataset' })
+const sampleStats = (page) => page.getByRole('region', { name: 'Dashboard statistics' })
+const summary = (page) => page.getByRole('region', { name: 'Dataset overview' })
+
+async function seed(page, baseURL, name, csv = 'Name,City\nAda,Delhi\nSam,\n') {
+  const response = await page.request.post(api, {
+    headers: { Origin: new URL(baseURL).origin },
+    multipart: { file: { name, mimeType: 'text/csv', buffer: Buffer.from(csv) } },
+  })
+  expect(response.status()).toBe(201)
+  return response.json()
+}
+
+async function ask(page, question) {
+  await page.getByLabel('Your question').fill(question)
+  await page.getByRole('button', { name: 'Generate Query' }).click()
+}
+
+test('selector shows loading and an empty list while keeping the Sample Database available', async ({ page }) => {
+  let release
+  const pending = new Promise((resolve) => { release = resolve })
+  await page.route(api, async (route) => {
+    await pending
+    await route.continue()
+  })
+  await page.goto('/')
+  const selector = activeDataset(page)
+  await expect(selector).toHaveValue('')
+  await expect(selector.getByRole('option', { name: 'Sample Database' })).toBeAttached()
+  try {
+    await expect(page.getByText('Loading datasets…')).toBeVisible()
+    await expect(sampleStats(page).getByText('Total customers')).toBeVisible()
+  } finally {
+    release()
+  }
+  await expect(page.getByText('No uploaded datasets yet.')).toBeVisible()
+  await expect(sampleStats(page).getByText('₹2,40,147')).toBeVisible()
+})
+
+test('import refreshes the selector and switching datasets updates the dashboard and survives navigation', async ({ page }) => {
+  await page.goto('/#upload')
+  await expect(page.getByText('No uploaded datasets yet.')).toBeVisible()
+  await page.getByLabel('CSV file').setInputFiles({
+    name: 'people.csv', mimeType: 'text/csv', buffer: Buffer.from('Name,City\nAda,Delhi\nSam,\n'),
+  })
+  await page.getByRole('button', { name: 'Import dataset' }).click()
+  await expect(page.getByText('Dataset imported.')).toBeVisible()
+  await expect(activeDataset(page).getByRole('option', { name: 'people.csv' })).toBeAttached()
+  await page.getByRole('link', { name: 'Dashboard' }).click()
+  await activeDataset(page).selectOption({ label: 'people.csv' })
+  await expect(summary(page).locator('dd')).toHaveText(['people.csv', '2', '2', '75%'])
+  await expect(summary(page).getByRole('row', { name: 'City 1' })).toBeVisible()
+  await expect(sampleStats(page)).toHaveCount(0)
+  await expect(page.getByRole('region', { name: 'Sales analytics' })).toHaveCount(0)
+  await page.getByRole('link', { name: 'Products' }).click()
+  await expect(page.getByText('This page uses the Sample Database.')).toBeVisible()
+  await page.getByRole('link', { name: 'Dashboard' }).click()
+  await expect(summary(page).getByText('people.csv')).toBeVisible()
+  await activeDataset(page).selectOption({ label: 'Sample Database' })
+  await expect(sampleStats(page).getByText('₹2,40,147')).toBeVisible()
+  await expect(summary(page)).toHaveCount(0)
+})
+
+test('an unavailable dataset stays selected, clears its summary, and refreshes the list', async ({ page, baseURL }) => {
+  const expired = await seed(page, baseURL, 'expired.csv')
+  await page.goto('/')
+  await activeDataset(page).selectOption(expired.id)
+  await expect(summary(page).getByText('expired.csv')).toBeVisible()
+  const removed = await page.request.delete(`${api}/${expired.id}`, { headers: { Origin: new URL(baseURL).origin } })
+  expect(removed.status()).toBe(204)
+  await page.getByRole('link', { name: 'Products' }).click()
+  const refreshed = page.waitForResponse((response) => response.url() === api && response.request().method() === 'GET')
+  await page.getByRole('link', { name: 'Dashboard' }).click()
+  await expect(summary(page).getByRole('alert')).toContainText('expired or is unavailable')
+  expect(await (await refreshed).json()).toEqual([])
+  await expect(activeDataset(page)).toHaveValue(expired.id)
+  await expect(summary(page).locator('dd')).toHaveCount(0)
+  await expect(sampleStats(page)).toHaveCount(0)
+  await activeDataset(page).selectOption('')
+  await expect(sampleStats(page)).toBeVisible()
+})
+
+test('dataset list and summary failures offer independent retries', async ({ page, baseURL }) => {
+  const owned = await seed(page, baseURL, 'retry.csv')
+  await page.route(api, (route) => route.abort('failed'), { times: 1 })
+  await page.goto('/')
+  const listError = page.getByRole('alert').filter({ hasText: 'Could not reach the backend' })
+  await listError.getByRole('button', { name: 'Try again' }).click()
+  await page.route(`${api}/${owned.id}/summary`, (route) => route.abort('failed'), { times: 1 })
+  await activeDataset(page).selectOption(owned.id)
+  await expect(summary(page).getByRole('alert')).toContainText('Could not reach the backend')
+  await summary(page).getByRole('button', { name: 'Try again' }).click()
+  await expect(summary(page).getByText('retry.csv')).toBeVisible()
+})
+
+test('malformed successful API responses show recoverable errors for datasets and queries', async ({ page, baseURL }) => {
+  const owned = await seed(page, baseURL, 'retry.csv')
+  await page.route(api, (route) => route.fulfill({ json: { unexpected: [] } }), { times: 1 })
+  await page.goto('/')
+  const listError = page.getByRole('alert').filter({ hasText: 'Could not load dataset information' })
+  await expect(sampleStats(page).getByText('₹2,40,147')).toBeVisible()
+  await listError.getByRole('button', { name: 'Try again' }).click()
+
+  await page.route(`${api}/${owned.id}/summary`, (route) => route.fulfill({ json: { filename: 'retry.csv' } }), { times: 1 })
+  await activeDataset(page).selectOption(owned.id)
+  const dashboardError = summary(page).getByRole('alert')
+  await expect(dashboardError).toContainText('Could not load dataset information')
+  await dashboardError.getByRole('button', { name: 'Try again' }).click()
+  await expect(summary(page).getByText('retry.csv')).toBeVisible()
+
+  await page.getByRole('link', { name: 'Query workspace' }).click()
+  await page.route(query, (route) => route.fulfill({
+    json: { status: 'success', sql: 'SELECT 1', columns: ['value'], rows: [{}], row_count: 1, truncated: false },
+  }), { times: 1 })
+  await ask(page, 'Show all rows.')
+  await expect(page.getByRole('alert')).toContainText('Something went wrong. Please try again.')
+  await expect(page.locator('pre code')).toHaveCount(0)
+  await ask(page, 'Show all rows.')
+  await expect(page.getByRole('cell', { name: 'Ada' })).toBeVisible()
+})
+
+test('a delayed summary cannot overwrite the dashboard after switching datasets', async ({ page, baseURL }) => {
+  const old = await seed(page, baseURL, 'old.csv')
+  const current = await seed(page, baseURL, 'current.csv')
+  let release
+  let completed
+  const pending = new Promise((resolve) => { release = resolve })
+  const finished = new Promise((resolve) => { completed = resolve })
+  await page.route(`${api}/${old.id}/summary`, async (route) => {
+    try {
+      const response = await route.fetch()
+      await pending
+      await route.fulfill({ response })
+    } catch (error) {
+      if (!/canceled|closed|target/i.test(error.message)) throw error
+    } finally {
+      completed()
+    }
+  })
+  await page.goto('/')
+  const started = page.waitForRequest(`${api}/${old.id}/summary`)
+  await activeDataset(page).selectOption(old.id)
+  await started
+  try {
+    await expect(summary(page).getByText('Loading dataset summary…')).toBeVisible()
+    await activeDataset(page).selectOption(current.id)
+    await expect(summary(page).getByText('current.csv')).toBeVisible()
+  } finally {
+    release()
+  }
+  await finished
+  await expect(summary(page).getByText('current.csv')).toBeVisible()
+  await expect(summary(page).getByText('old.csv')).toHaveCount(0)
+})
+
+test('a separate visitor cannot see an uploaded dataset in the selector', async ({ page, browser, baseURL }) => {
+  const owned = await seed(page, baseURL, 'private.csv')
+  await page.goto('/')
+  await expect(activeDataset(page).getByRole('option', { name: 'private.csv' })).toBeAttached()
+  const other = await browser.newContext()
+  try {
+    const guest = await other.newPage()
+    await guest.goto(baseURL)
+    await expect(guest.getByText('No uploaded datasets yet.')).toBeVisible()
+    await expect(activeDataset(guest).getByRole('option')).toHaveCount(1)
+    const forbidden = await other.request.get(`${api}/${owned.id}/summary`)
+    expect(forbidden.status()).toBe(404)
+  } finally {
+    await other.close()
+  }
+})
+
+test('the query workspace sends the selected ID, shows CSV results, and omits the ID for sample queries', async ({ page, baseURL }) => {
+  const dataset = await seed(page, baseURL, 'offices.csv', 'Employee 名,City\n00123,Tokyo\n456,Delhi\n')
+  await page.goto('/#query')
+  await activeDataset(page).selectOption(dataset.id)
+  await expect(page.getByText('Querying offices.csv')).toBeVisible()
+  const csvRequest = page.waitForRequest(query)
+  await ask(page, 'Find entries in Tokyo.')
+  expect((await csvRequest).postDataJSON()).toEqual({ question: 'Find entries in Tokyo.', dataset_id: dataset.id })
+  await expect(page.getByText('Generated by Ollama')).toBeVisible()
+  await expect(page.locator('pre code')).toContainText('FROM uploaded_data')
+  const results = page.getByRole('region', { name: 'Query result table' })
+  await expect(results.getByRole('columnheader', { name: 'Employee 名' })).toBeVisible()
+  await expect(results.getByRole('cell', { name: '00123' })).toBeVisible()
+
+  await activeDataset(page).selectOption('')
+  await expect(results).toHaveCount(0)
+  await expect(page.locator('pre code')).toHaveCount(0)
+  await expect(page.getByText('Querying Sample Database')).toBeVisible()
+  const sampleRequest = page.waitForRequest(query)
+  await ask(page, 'Calculate total sales.')
+  expect((await sampleRequest).postDataJSON()).toEqual({ question: 'Calculate total sales.' })
+  await expect(results.getByRole('cell', { name: '₹2,40,147' })).toBeVisible()
+})
+
+test('switching datasets during a query prevents delayed SQL and rows from appearing', async ({ page, baseURL }) => {
+  const old = await seed(page, baseURL, 'old.csv', 'Name,Score\nAda,1\n')
+  const current = await seed(page, baseURL, 'current.csv', 'Person,Amount\nCurrent,2\n')
+  const chart = page.getByRole('region', { name: 'Chart preview' })
+  let release
+  let completed
+  const pending = new Promise((resolve) => { release = resolve })
+  const finished = new Promise((resolve) => { completed = resolve })
+  await page.route(query, async (route) => {
+    try {
+      const response = await route.fetch()
+      await pending
+      await route.fulfill({ response })
+    } catch (error) {
+      if (!/canceled|closed|target/i.test(error.message)) throw error
+    } finally {
+      completed()
+    }
+  }, { times: 1 })
+  await page.goto('/#query')
+  await activeDataset(page).selectOption(old.id)
+  try {
+    await ask(page, 'Show all rows.')
+    await expect(page.getByText('Running your query…')).toBeVisible()
+    await activeDataset(page).selectOption(current.id)
+    await expect(page.getByText('Running your query…')).toHaveCount(0)
+    await expect(page.locator('pre code')).toHaveCount(0)
+    await expect(chart).toHaveCount(0)
+    await ask(page, 'Show all rows.')
+    await expect(page.getByRole('cell', { name: 'Current' })).toBeVisible()
+  } finally {
+    release()
+  }
+  await finished
+  await expect(page.getByRole('cell', { name: 'Current' })).toBeVisible()
+  await expect(page.getByRole('cell', { name: 'Ada' })).toHaveCount(0)
+  await expect(chart.getByLabel('Y-axis').locator('option:checked')).toHaveText('Amount')
+  await expect(chart.getByRole('group', { name: 'Bar chart' })).toBeVisible()
+  await activeDataset(page).selectOption(old.id)
+  await expect(chart).toHaveCount(0)
+})
+
+test('an unavailable CSV query keeps the selection and shows an actionable error', async ({ page, baseURL }) => {
+  const dataset = await seed(page, baseURL, 'gone.csv')
+  await page.goto('/#query')
+  await activeDataset(page).selectOption(dataset.id)
+  await ask(page, 'Calculate total sales.')
+  await expect(page.getByRole('alert')).toContainText('Try a CSV template')
+
+  const deleted = await page.request.delete(`${api}/${dataset.id}`, { headers: { Origin: new URL(baseURL).origin } })
+  expect(deleted.status()).toBe(204)
+  await ask(page, 'Show all rows.')
+  await expect(page.getByRole('alert')).toContainText('expired or is unavailable')
+  await expect(activeDataset(page)).toHaveValue(dataset.id)
+  await expect(page.locator('pre code')).toHaveCount(0)
+  await expect(page.getByRole('button', { name: 'Generate Query' })).toBeEnabled()
+})

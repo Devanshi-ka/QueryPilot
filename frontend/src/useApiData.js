@@ -1,9 +1,10 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { getErrorMessage } from './api.js'
 
-export function useApiData(load) {
+export function useApiData(load, formatError = getErrorMessage) {
   const [attempt, setAttempt] = useState(0)
   const [result, setResult] = useState(null)
+  const retry = useCallback(() => setAttempt((previous) => previous + 1), [])
 
   useEffect(() => {
     const controller = new AbortController()
@@ -15,18 +16,18 @@ export function useApiData(load) {
           if (!controller.signal.aborted) setResult({ load, attempt, data })
         })
         .catch((error) => {
-          if (!controller.signal.aborted) setResult({ load, attempt, error: getErrorMessage(error) })
+          if (!controller.signal.aborted) setResult({ load, attempt, error: formatError(error) })
         })
     })
 
     return () => controller.abort()
-  }, [load, attempt])
+  }, [load, attempt, formatError])
 
   const current = result?.load === load && result.attempt === attempt ? result : null
   return {
     data: current?.data,
     error: current?.error,
     loading: current === null,
-    retry: () => setAttempt((previous) => previous + 1),
+    retry,
   }
 }

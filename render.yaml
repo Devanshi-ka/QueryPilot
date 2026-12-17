@@ -5,7 +5,7 @@
       "name": "querypilot",
       "runtime": "python",
       "plan": "free",
-      "branch": "phase-11-csv-upload",
+      "branch": "phase-12-active-dataset",
       "autoDeployTrigger": "off",
       "healthCheckPath": "/api/dashboard/stats",
       "buildCommand": "python -m pip install -r backend/requirements.txt && npm --prefix frontend ci --include=dev && npm --prefix frontend run build",

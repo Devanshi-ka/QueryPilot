@@ -8,6 +8,10 @@ export default defineConfig({
     host: '127.0.0.1',
     port: 5173,
     strictPort: true,
+    proxy: {
+      '/api/datasets': 'http://127.0.0.1:8000',
+      '/api/query': 'http://127.0.0.1:8000',
+    },
   },
   preview: {
     host: '127.0.0.1',

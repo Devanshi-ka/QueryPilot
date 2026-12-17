@@ -25,7 +25,7 @@ class DeploymentTests(unittest.TestCase):
             "name": "querypilot",
             "runtime": "python",
             "plan": "free",
-            "branch": "phase-11-csv-upload",
+            "branch": "phase-12-active-dataset",
             "autoDeployTrigger": "off",
             "healthCheckPath": "/api/dashboard/stats",
         }.items():
@@ -94,6 +94,23 @@ class PublicQueryTests(unittest.TestCase):
         self.assertEqual(response.status_code, 413)
         self.assertEqual(response.json(), {"detail": "The query request is too large."})
         self.assertEqual(self.client.post("/api/query", json={"question": ""}).status_code, 422)
+
+    def test_invalid_query_json_does_not_echo_private_input_or_raise(self):
+        for content in (
+            br'{"question":"private text \ud800"}',
+            br'{"question": "Show all rows.", "dataset_id": "some private identifier", "\ud800": true}',
+            b'{"question": "private text", "dataset_id": NaN}',
+        ):
+            with self.subTest(content=content):
+                response = self.client.post(
+                    "/api/query", content=content, headers={"Content-Type": "application/json"},
+                )
+                self.assertEqual(response.status_code, 422)
+                self.assertTrue(response.json()["detail"])
+                for issue in response.json()["detail"]:
+                    self.assertEqual(set(issue), {"type", "msg", "loc"})
+                self.assertNotIn("private", response.text)
+                self.assertEqual(response.headers["cache-control"], "no-store")
 
     def test_chunks_over_combined_limit_are_rejected_without_a_content_length(self):
         async def run():

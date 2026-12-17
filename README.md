@@ -69,7 +69,7 @@ flowchart LR
 
 ## Natural language to SQL
 
-Natural language to SQL means turning a question such as “Show monthly sales” into a database query. The default mock engine maps supported phrases to fixed SQL templates. In Ollama mode, FastAPI sends the question and the sample database schema to a downloaded local model, which proposes a SQLite query. When Ollama or the selected model is unavailable, supported example questions fall back to their mock templates.
+Natural language to SQL means turning a question such as “Show monthly sales” into a database query. The default mock engine maps supported phrases to fixed SQL templates. In Ollama mode, FastAPI sends the question and selected dataset's schema to a downloaded local model, which proposes a SQLite query. When Ollama or the selected model is unavailable, supported example questions fall back to their mock templates.
 
 SQLGlot parses the generated statement using the SQLite dialect. The validator checks the full query, including subqueries and ordinary SELECT-based common table expressions (CTEs). It accepts a single `SELECT` over the sample data and rejects writes, administrative commands, extra statements, unapproved tables, and unsupported SQL features such as recursive CTEs.
 
@@ -212,7 +212,30 @@ From the project root, install the current backend requirements with `.\.venv\Sc
 - The first row supplies the column names. Names must be non-empty and unique after trimming spaces and ignoring case. Each data row must match the header width. Empty cells are allowed, and completely blank data lines are rejected. A header-only file is valid and has zero data rows.
 - The result shows the filename, byte size, row and column counts, non-empty cells per column, and up to ten rows. Use **Remove preview** to choose another file.
 
-QueryPilot uses the upload only to make the preview. Files and rows are processed in bounded memory, and no upload is kept permanently. Uploads do not change the sample database, and uploaded rows are not available to natural-language queries.
+The preview uses bounded memory. To keep a temporary dataset for the Dashboard, choose **Import dataset** after previewing the file. The **Active dataset** selector refreshes when the import succeeds. Select the file there to see its row and column counts, overall completeness, and non-empty cells per column. A cell containing only whitespace counts as empty. Header-only datasets show **No data rows** for overall completeness.
+
+The selection follows you between pages until you reload the app. Both the dashboard and Query Workspace use the active dataset. An expired dataset stays selected with an error, so you can explicitly choose another dataset or **Sample Database**. Customers, Products, and Orders pages continue to show sample records.
+
+### Ask questions about an imported CSV
+
+Select an imported CSV under **Active dataset**, then open **Query workspace**. Mock mode supports these questions:
+
+- **Show all rows.**
+- **Show the first 10 rows.**
+- **Count the total rows.**
+- **Count records grouped by "column name".** Replace `column name` with a header from your CSV. For example, use **Count records grouped by "Department".**
+
+The public demo uses these fixed templates for CSVs. Local Ollama can attempt other questions using the safe SQLite identifiers and original column labels. The prompt includes the question and schema without automatically including cell values. If the local model is unavailable or the encoded column labels exceed the 8,000-byte schema budget, supported questions use the same CSV templates. CSV columns are stored as text, and the results table preserves the original labels and values.
+
+`POST /api/query` accepts `{"question":"Count the total rows.","dataset_id":"<id>"}` with the visitor's dataset session cookie. Omit `dataset_id` to query the Sample Database. Missing, expired, deleted, and foreign dataset IDs return the same `404`. QueryPilot holds the resolved dataset for the whole request and restricts both SQL validation and SQLite access to its uploaded table. Queries return at most 100 rows. CSV results can be truncated sooner when row values and per-cell overhead reach a 1 MiB budget. A separate 1 MiB budget caps returned column label text. SQL and the returned rows are shown in Query Workspace.
+
+### Chart an uploaded dataset's query results
+
+Below the results table, **Chart preview** uses the returned rows from the current CSV query. For a result with one clear label and one numeric measure, it selects the axes automatically. A line chart needs at least two plotted points whose X values are all distinct ISO dates or timestamps. Bars work for other categories. For ambiguous results, pick an **X-axis**, **Y-axis**, and chart type. Duplicate result headers show their column positions in the axis controls.
+
+Bars keep repeated category labels as separate result rows. Lines sort dated points with a time scale. ISO months, dates, and timestamps are supported, and timestamps without a time zone use UTC. Numeric measures accept plain decimals within JavaScript's safe numeric range. Columns with common identifier headers or zero-padded numbers can serve as labels. They are excluded from the numeric measure choices.
+
+The chart reports how many rows it omitted because values were missing or invalid. Long labels are shortened in the chart and remain available in the table. Truncated query results are identified in both views. Results without suitable axes remain readable in the table.
 
 The API accepts one multipart field named `file`. Set the file from Swagger UI or run the following PowerShell command with FastAPI running:
 
@@ -222,17 +245,45 @@ curl.exe -F 'file=@employees.csv' http://127.0.0.1:8000/api/uploads/csv/validate
 
 Public-demo mode gives CSV uploads their own shared quota of ten requests per rolling minute. Uploads do not use the query or chart quota.
 
+### Import a temporary dataset through the API
+
+The dataset API imports the full CSV into a temporary SQLite file owned by the current browser session. Send the CSV in the multipart `file` field. The import uses the same validation limits as preview. It saves the original column labels in metadata and uses names such as `col_1` in SQLite. All cells are stored as text, including empty cells and values such as `00123`.
+
+| Endpoint | Success response |
+| --- | --- |
+| `POST /api/datasets` | `201` with the imported dataset metadata |
+| `GET /api/datasets` | `200` with an array of datasets owned by the current session |
+| `GET /api/datasets/{dataset_id}` | `200` with one owned dataset's metadata |
+| `GET /api/datasets/{dataset_id}/summary` | `200` with the filename, row and column counts, overall completeness percentage, and per-column non-empty counts |
+| `DELETE /api/datasets/{dataset_id}` | `204` |
+
+Metadata contains `id`, `filename`, `created_at`, `expires_at`, `row_count`, `column_count`, and `columns`. Each column has a `label` and `sql_name`. The API uses the same `404` for missing, expired, and foreign dataset IDs. A trusted `Origin` is required for imports and deletes. For a local PowerShell example, start FastAPI on port 8000 and run:
+
+```powershell
+$queryPilotCookieJar = Join-Path ([System.IO.Path]::GetTempPath()) ('querypilot-' + [guid]::NewGuid() + '.cookies')
+curl.exe -c $queryPilotCookieJar -H 'Origin: http://127.0.0.1:8000' -F 'file=@employees.csv' http://127.0.0.1:8000/api/datasets
+curl.exe -b $queryPilotCookieJar http://127.0.0.1:8000/api/datasets
+```
+
+The cookie file contains a browser-session credential. Keep it outside the repository and delete it after testing. Browsers handle the cookie automatically for same-origin requests. A separate local Vite origin needs credentialed requests and must use the same loopback hostname as the API.
+
+Each session can own up to three datasets. Each dataset expires 30 minutes after import. QueryPilot allows two simultaneous imports per worker and caps temporary storage accounting at 96 MiB per session and 128 MiB per worker. This accounting includes stored data, column metadata, and in-progress imports. Each SQLite file is capped at 16 MiB. On the public demo, imports and previews share the existing upload quota.
+
+Temporary files and the registry belong to the single running worker. Imported files can disappear before the 30-minute expiration when the worker restarts, spins down, or redeploys. A restart invalidates the previous visitor cookie and dataset IDs. Keep a copy of your CSV so you can import it again. Graceful shutdown removes temporary files. A forced local shutdown can leave temporary files behind. [Render Free limits](https://render.com/docs/free)
+
 ## Render deployment preparation
 
 `render.yaml` describes one Free Python web service. The build installs Python and frontend dependencies and compiles the dashboard. Startup checks for the frontend assets, runs the seed script, and starts one Uvicorn worker on Render's `PORT`. The health check reads `/api/dashboard/stats`, so it also checks SQLite.
 
-The public demo uses `QUERY_PILOT_AI=mock` and `QUERY_PILOT_PUBLIC_DEMO=1`. It answers the eight supported question patterns using fictional data. SQLite is seeded on each startup and may be recreated after Render discards its temporary filesystem. Idle Free services may take about a minute to wake. [Render Free limits](https://render.com/docs/free)
+The public demo uses `QUERY_PILOT_AI=mock` and `QUERY_PILOT_PUBLIC_DEMO=1`. The Sample Database has eight supported question patterns, and imported CSVs use the templates above. SQLite is seeded on each startup and may be recreated after Render discards its temporary filesystem. Idle Free services may take about a minute to wake. [Render Free limits](https://render.com/docs/free)
 
 Public mode shares a budget of 60 interactive query requests per rolling minute across all visitors. Malformed requests count toward that budget. The three fixed chart reports share a separate budget of 120 requests per rolling minute. The KPI and health endpoints use neither budget. These counters live in the single server process and reset on restart.
 
 Each admitted interactive query has five seconds to send its entire request body and may send up to 8 KiB. An incomplete upload that reaches the deadline receives HTTP 408, and an oversized body receives HTTP 413. When either budget runs out, the API returns HTTP 429 with a `Retry-After` header. These limits apply only in public mode.
 
-After deployment approval, configure the Free Web Service from this repository's root using the settings in `render.yaml`. Applying the Blueprint can create the first deployment. Review the branch and verify the HTTPS dashboard, API, charts, and seeded totals before sharing the URL.
+The Phase 12 Blueprint targets `phase-12-active-dataset` and sets service `autoDeployTrigger` to `off`. The Blueprint's source branch and Auto Sync setting are managed separately in Render. After release approval, confirm which branch Render reads for the Blueprint, review the sync plan, and confirm the service branch and Auto-Deploy settings. Applying Blueprint changes can itself redeploy an affected service. [Render Blueprints](https://render.com/docs/infrastructure-as-code)
+
+Public CSV imports and deletions expect the trusted HTTPS origin `https://querypilot-ow0y.onrender.com`. If the hostname changes, review the application origin configuration before releasing. After an authorized deployment, check the HTTPS dashboard, readiness endpoint, and a CSV preview, import, query, and chart using fictional data.
 
 ## API endpoints
 
@@ -269,7 +320,7 @@ Inspect the `X-QueryPilot-Engine` response header to see whether a successful re
 
 ## Run the tests
 
-From the project folder, after installing the backend dependencies, run the entire Python suite with unittest. It covers all seven API routes, SQL validation, read-only SQLite, and the local Ollama HTTP contract.
+From the project folder, after installing the backend dependencies, run the entire Python suite with unittest. It covers the API, visitor dataset isolation, SQL validation, read-only SQLite, and the local Ollama HTTP contract.
 
 ```powershell
 .\.venv\Scripts\python.exe -m unittest discover -s backend/tests -v

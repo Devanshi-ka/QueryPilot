@@ -34,15 +34,24 @@ class OllamaHandler(BaseHTTPRequestHandler):
             return
 
         payload = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        system = payload.get("system", "")
+        csv_schema = "Column identifiers and labels:" in system and "uploaded_data" in system
         if (
             payload.get("stream") is not False
             or payload.get("format", {}).get("required") != ["sql"]
-            or "CREATE TABLE IF NOT EXISTS orders" not in payload.get("system", "")
+            or (not csv_schema and "CREATE TABLE IF NOT EXISTS orders" not in system)
         ):
             self.send_json(400, {"error": "Expected a structured request with the schema"})
             return
 
         question = payload.get("prompt")
+        if csv_schema:
+            if question == "Find entries in Tokyo." and '"col_2": "City"' in system:
+                sql = "SELECT col_1 FROM uploaded_data WHERE col_2 = 'Tokyo'"
+                self.send_json(200, {"done": True, "response": json.dumps({"sql": sql})})
+            else:
+                self.send_json(404, {"error": "Fixture model is unavailable for this question"})
+            return
         if payload.get("model") != MODEL or question == "Calculate total sales.":
             self.send_json(404, {"error": "Fixture model is unavailable"})
             return

@@ -1,6 +1,7 @@
 """Inspect CSV text without storing rows or touching a database."""
 
 import csv
+from collections.abc import Callable
 from io import TextIOWrapper
 import re
 from typing import BinaryIO, TextIO
@@ -50,7 +51,15 @@ def check_record_structure(text: TextIO) -> None:
     text.seek(0)
 
 
-def inspect_csv(file: BinaryIO, filename: str, size: int) -> dict:
+def inspect_csv(
+    file: BinaryIO,
+    filename: str,
+    size: int,
+    *,
+    on_header: Callable[[list[str]], None] | None = None,
+    on_row: Callable[[list[str]], None] | None = None,
+    preview_rows: int = PREVIEW_ROWS,
+) -> dict:
     if size == 0:
         raise CSVValidationError("The file is empty.")
 
@@ -68,6 +77,8 @@ def inspect_csv(file: BinaryIO, filename: str, size: int) -> dict:
             raise CSVValidationError("The header contains duplicate column names.")
         if any(INVALID_TEXT.search(name) for name in header):
             raise CSVValidationError("Unsupported encoding or binary content. Save the file as UTF-8 CSV.")
+        if on_header is not None:
+            on_header(header)
 
         preview = []
         non_empty = [0] * len(columns)
@@ -78,13 +89,15 @@ def inspect_csv(file: BinaryIO, filename: str, size: int) -> dict:
             total_rows += 1
             if total_rows > MAX_ROWS:
                 raise CSVValidationError("The CSV has more than 50,000 data rows.")
-            if total_rows <= PREVIEW_ROWS:
+            if total_rows <= preview_rows:
                 preview.append(row)
             for index, value in enumerate(row):
                 if INVALID_TEXT.search(value):
                     raise CSVValidationError("Unsupported encoding or binary content. Save the file as UTF-8 CSV.")
                 if value.strip():
                     non_empty[index] += 1
+            if on_row is not None:
+                on_row(row)
     except UnicodeDecodeError:
         raise CSVValidationError("Unsupported encoding. Save the file as UTF-8 CSV.") from None
     except csv.Error:

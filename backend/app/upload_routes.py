@@ -2,8 +2,9 @@
 
 from asyncio import timeout
 from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, HTTPException, Request, Response
 from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import UploadFile
 from starlette.formparsers import MultiPartException, MultiPartParser
@@ -50,16 +51,16 @@ class CSVFormParser(MultiPartParser):
             raise MultiPartException("Incomplete multipart upload.")
 
 
-@router.post(
-    UPLOAD_ROUTE,
-    openapi_extra={
-        "requestBody": {"required": True, "content": {"multipart/form-data": {"schema": {
-            "type": "object", "required": ["file"],
-            "properties": {"file": {"type": "string", "format": "binary"}},
-        }}}},
-    },
-)
-async def validate_csv(request: Request) -> dict:
+CSV_UPLOAD_SCHEMA = {
+    "requestBody": {"required": True, "content": {"multipart/form-data": {"schema": {
+        "type": "object", "required": ["file"],
+        "properties": {"file": {"type": "string", "format": "binary"}},
+    }}}},
+}
+
+
+@asynccontextmanager
+async def csv_upload(request: Request) -> AsyncIterator[tuple[UploadFile, str, int]]:
     content_type = request.headers.get("content-type", "").partition(";")[0].strip().lower()
     if content_type != "multipart/form-data":
         raise HTTPException(status_code=415, detail="Send one CSV file using the file upload form.")
@@ -80,9 +81,17 @@ async def validate_csv(request: Request) -> dict:
         filename = (upload.filename or "").replace("\\", "/").rsplit("/", 1)[-1]
         if not filename.lower().endswith(".csv"):
             raise HTTPException(status_code=415, detail="Unsupported file format. Choose a .csv file.")
-        try:
-            return await run_in_threadpool(inspect_csv, upload.file, filename, parser.file_bytes)
-        except CSVValidationError as error:
-            raise HTTPException(status_code=400, detail=str(error)) from None
+        yield upload, filename, parser.file_bytes
     finally:
         await form.close()
+
+
+@router.post(UPLOAD_ROUTE, openapi_extra=CSV_UPLOAD_SCHEMA)
+async def validate_csv(request: Request, response: Response) -> dict:
+    async with csv_upload(request) as (upload, filename, size):
+        try:
+            preview = await run_in_threadpool(inspect_csv, upload.file, filename, size)
+        except CSVValidationError as error:
+            raise HTTPException(status_code=400, detail=str(error)) from None
+    response.headers["Cache-Control"] = "no-store"
+    return preview

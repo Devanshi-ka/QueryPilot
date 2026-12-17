@@ -1,13 +1,17 @@
 import {
-  Database, FileUp, LayoutDashboard, Package, ShoppingCart, Terminal, UsersRound,
+  FileUp, LayoutDashboard, Package, ShoppingCart, Terminal, UsersRound,
 } from 'lucide-react'
 import { lazy, Suspense, useEffect, useState } from 'react'
+import { getDatasetError, getDatasets } from './api.js'
+import CsvDatasetDashboard from './components/CsvDatasetDashboard.jsx'
+import DatasetSelector from './components/DatasetSelector.jsx'
 import { LoadingMessage } from './components/Feedback.jsx'
 import Overview from './components/Overview.jsx'
 import QueryWorkspace from './components/QueryWorkspace.jsx'
 import RecordsPage from './components/RecordsPage.jsx'
 import Sidebar from './components/Sidebar.jsx'
 import UploadDataset from './components/UploadDataset.jsx'
+import { useApiData } from './useApiData.js'
 
 const Analytics = lazy(() => import('./components/Analytics.jsx'))
 
@@ -44,7 +48,10 @@ function currentPage() {
 
 export default function App() {
   const [page, setPage] = useState(currentPage)
-  const showWorkspace = page.id === 'dashboard' || page.id === 'query'
+  const [selectedDataset, setSelectedDataset] = useState(null)
+  const available = useApiData(getDatasets, getDatasetError)
+  const showWorkspace = page.id === 'query' || page.id === 'dashboard'
+  const showSampleRecords = ['customers', 'products', 'orders'].includes(page.id)
 
   useEffect(() => {
     function updatePage() {
@@ -60,11 +67,9 @@ export default function App() {
       <Sidebar pages={pages} currentId={page.id} />
       <div className="min-w-0">
         <header className="border-b border-edge bg-white">
-          <div className="mx-auto flex min-h-[62px] max-w-[1480px] items-center justify-between gap-3 px-4 sm:px-7 lg:px-9">
-            <span className="text-sm font-semibold text-ink">Sales workspace</span>
-            <span className="inline-flex items-center gap-2 rounded-full border border-edge bg-canvas px-3 py-1.5 text-xs font-medium text-muted">
-              <Database size={14} aria-hidden="true" /> Sample data
-            </span>
+          <div className="mx-auto flex min-h-[62px] max-w-[1480px] flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-7 lg:px-9">
+            <span className="text-sm font-semibold text-ink">Analytics workspace</span>
+            <DatasetSelector selected={selectedDataset} available={available} onSelect={setSelectedDataset} />
           </div>
         </header>
 
@@ -73,10 +78,18 @@ export default function App() {
             <h1 className="text-[1.85rem] leading-tight font-bold tracking-[-0.045em] text-ink sm:text-[2.15rem]">
               {page.label}
             </h1>
-            <p className="mt-2 text-sm leading-6 text-muted">{page.description}</p>
+            <p className="mt-2 text-sm leading-6 text-muted">
+              {page.id === 'dashboard' && selectedDataset ? 'Explore the structure and completeness of your uploaded CSV.' : page.description}
+            </p>
+            {selectedDataset && showSampleRecords && (
+              <p className="mt-1 text-sm text-muted">This page uses the Sample Database.</p>
+            )}
           </div>
 
-          {page.id === 'dashboard' && (
+          {page.id === 'dashboard' && selectedDataset && (
+            <CsvDatasetDashboard key={selectedDataset.id} datasetId={selectedDataset.id} onUnavailable={available.retry} />
+          )}
+          {page.id === 'dashboard' && !selectedDataset && (
             <>
               <Overview />
               <Suspense fallback={<div className="mb-6"><LoadingMessage>Loading sales analytics…</LoadingMessage></div>}>
@@ -85,10 +98,14 @@ export default function App() {
             </>
           )}
           <div hidden={!showWorkspace}>
-            <QueryWorkspace />
+            <QueryWorkspace
+              key={selectedDataset?.id ?? 'sample'}
+              dataset={selectedDataset}
+              onUnavailable={available.retry}
+            />
           </div>
-          {page.id === 'upload' && <UploadDataset />}
-          {!showWorkspace && page.id !== 'upload' && <RecordsPage key={page.id} collection={page.id} title={page.label} />}
+          {page.id === 'upload' && <UploadDataset onImport={available.retry} />}
+          {showSampleRecords && <RecordsPage key={page.id} collection={page.id} title={page.label} />}
         </main>
       </div>
     </div>

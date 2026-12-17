@@ -2,6 +2,8 @@
 
 import re
 
+from .dataset_import import DatasetColumn, UPLOADED_TABLE
+
 
 SQL_TEMPLATES = {
     ("show all customers", "list all customers", "show customers", "list customers"): (
@@ -57,6 +59,12 @@ SQL_TEMPLATES = {
 }
 
 EXAMPLE_QUESTIONS = tuple(f"{phrases[0].capitalize()}." for phrases in SQL_TEMPLATES)
+CSV_EXAMPLE_QUESTIONS = (
+    "Show all rows.",
+    "Show the first 10 rows.",
+    "Count the total rows.",
+    'Count records grouped by "column name".',
+)
 SQL_BY_QUESTION = {
     phrase: sql
     for phrases, sql in SQL_TEMPLATES.items()
@@ -70,3 +78,30 @@ def generate_sql(question: str) -> str | None:
     normalized = re.sub(r"^(?:please |(?:can|could|would) you )+", "", normalized)
     normalized = re.sub(r"^show me ", "show ", normalized)
     return SQL_BY_QUESTION.get(normalized)
+
+
+def generate_csv_sql(question: str, columns: tuple[DatasetColumn, ...]) -> str | None:
+    """Use fixed reports and resolve grouping labels to server-generated identifiers."""
+    question = question.strip().casefold()
+    normalized = " ".join(question.split()).rstrip(".!?").rstrip()
+    ordered_rows = f"SELECT * FROM {UPLOADED_TABLE} ORDER BY rowid"
+    if normalized in {"show all rows", "show rows", "list all rows"}:
+        return ordered_rows
+    if normalized in {"show the first 10 rows", "show first 10 rows"}:
+        return f"{ordered_rows} LIMIT 10"
+    if normalized in {"count the total rows", "count total rows", "count rows", "count the rows"}:
+        return f"SELECT COUNT(*) AS row_count FROM {UPLOADED_TABLE}"
+
+    group = re.fullmatch(r"count\s+records\s+grouped\s+by\s+(.+)", question, flags=re.DOTALL)
+    if group:
+        label = group[1].strip()
+        for candidate in (label, label.removesuffix(".").strip() if label.endswith(".") else label):
+            if len(candidate) >= 2 and candidate.startswith('"') and candidate.endswith('"'):
+                candidate = candidate[1:-1].strip()
+            for column in columns:
+                if candidate == column.label.strip().casefold():
+                    return (
+                        f"SELECT {column.sql_name}, COUNT(*) AS record_count FROM {UPLOADED_TABLE} "
+                        f"GROUP BY {column.sql_name} ORDER BY record_count DESC, {column.sql_name}"
+                    )
+    return None

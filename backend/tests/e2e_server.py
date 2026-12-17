@@ -21,7 +21,10 @@ def main():
     with TemporaryDirectory() as directory, model as settings:
         database = Path(directory) / "test.db"
         initialize_database(database)
-        with patch("backend.app.main.FRONTEND_ORIGINS", (origin,)):
+        with (
+            patch("backend.app.main.FRONTEND_ORIGINS", (origin,)),
+            patch("backend.app.main.PUBLIC_DATASET_ORIGIN", origin),
+        ):
             app = create_app(
                 database,
                 ollama=OllamaService(settings) if settings else None,

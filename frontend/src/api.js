@@ -1,12 +1,17 @@
 import axios from 'axios'
 
-const baseURL = import.meta.env.DEV
-  ? import.meta.env.VITE_API_BASE_URL?.trim() || 'http://127.0.0.1:8000/api'
-  : '/api'
+const developmentApi = import.meta.env.DEV ? import.meta.env.VITE_API_BASE_URL?.trim() : undefined
+const baseURL = import.meta.env.DEV ? developmentApi || 'http://127.0.0.1:8000/api' : '/api'
 
 const api = axios.create({
   baseURL,
   timeout: 10_000,
+})
+
+const datasetsApi = axios.create({
+  baseURL: developmentApi || '/api',
+  timeout: 10_000,
+  withCredentials: true,
 })
 
 export async function getDashboardStats(signal) {
@@ -24,11 +29,61 @@ export async function getRecords(collection, limit, offset, signal) {
   return response.data
 }
 
-export async function validateCsv(file, signal) {
+function csvForm(file) {
   const form = new FormData()
   form.append('file', file)
-  const response = await api.post('/uploads/csv/validate', form, { signal, timeout: 45_000 })
+  return form
+}
+
+function isDataset(data) {
+  return typeof data?.id === 'string' && /^[0-9a-f]{32}$/.test(data.id)
+    && typeof data.filename === 'string' && data.filename.length > 0
+}
+
+export async function validateCsv(file, signal) {
+  const response = await api.post('/uploads/csv/validate', csvForm(file), { signal, timeout: 45_000 })
   return response.data
+}
+
+export async function importCsv(file, signal) {
+  const response = await datasetsApi.post('/datasets', csvForm(file), { signal, timeout: 45_000 })
+  if (!isDataset(response.data)) throw new Error('Invalid dataset import response.')
+  return response.data
+}
+
+export async function getDatasets(signal) {
+  const response = await datasetsApi.get('/datasets', { signal })
+  if (!Array.isArray(response.data) || !response.data.every(isDataset)) {
+    throw new Error('Invalid dataset list.')
+  }
+  return response.data
+}
+
+export async function getDatasetSummary(id, signal) {
+  try {
+    const response = await datasetsApi.get(`/datasets/${encodeURIComponent(id)}/summary`, { signal })
+    const data = response.data
+    if (typeof data?.filename !== 'string' || !Number.isInteger(data.row_count)
+      || !Number.isInteger(data.column_count) || !Array.isArray(data.columns)
+      || data.columns.length !== data.column_count
+      || !(data.completeness_percent === null || Number.isFinite(data.completeness_percent))
+      || !data.columns.every((column) => typeof column?.label === 'string'
+        && Number.isInteger(column.non_empty_count))) {
+      throw new Error('Invalid dataset summary.')
+    }
+    return data
+  } catch (error) {
+    if (isUnavailableDataset(error)) return { unavailable: true }
+    throw error
+  }
+}
+
+export function getDatasetError(error) {
+  if (axios.isAxiosError(error)) {
+    if (error.code === 'ECONNABORTED') return 'The dataset request timed out. Please try again.'
+    if (!error.response) return 'Could not reach the backend. Check your connection and try again.'
+  }
+  return 'Could not load dataset information. Please try again.'
 }
 
 export function getUploadError(error) {
@@ -38,26 +93,42 @@ export function getUploadError(error) {
 
   const { status, data } = error.response
   if (status === 413 && typeof data?.detail !== 'string') return 'The file exceeds the 5 MB limit.'
-  if ([400, 408, 413, 415, 429].includes(status) && typeof data?.detail === 'string') return data.detail
+  if ([400, 403, 408, 409, 413, 415, 429, 503, 507].includes(status) && typeof data?.detail === 'string') return data.detail
   return 'The backend could not validate the CSV. Please try again.'
 }
 
-export async function runQuestion(question, signal, engine) {
-  const response = await api.post('/query', { question }, {
+export async function runQuestion(question, signal, engine, datasetId) {
+  const client = datasetId ? datasetsApi : api
+  const body = datasetId ? { question, dataset_id: datasetId } : { question }
+  const response = await client.post('/query', body, {
     signal,
     params: { engine },
     timeout: engine === 'mock' ? 10_000 : 75_000,
   })
-  return { ...response.data, engine: response.headers['x-querypilot-engine'] }
+  const data = response.data
+  if (data?.status !== 'success' || typeof data.sql !== 'string'
+    || !Array.isArray(data.columns) || !data.columns.every((name) => typeof name === 'string')
+    || !Array.isArray(data.rows) || data.rows.length !== data.row_count
+    || typeof data.truncated !== 'boolean'
+    || !data.rows.every((row) => Array.isArray(row) && row.length === data.columns.length
+      && row.every((value) => value === null || typeof value === 'string' || Number.isFinite(value)))) {
+    throw new Error('Invalid query response.')
+  }
+  return { ...data, engine: response.headers['x-querypilot-engine'] }
 }
 
-export function getErrorMessage(error) {
+export function isUnavailableDataset(error) {
+  return axios.isAxiosError(error) && error.response?.status === 404
+}
+
+export function getErrorMessage(error, datasetId) {
   if (!axios.isAxiosError(error)) return 'Something went wrong. Please try again.'
   if (error.code === 'ECONNABORTED') return 'The request timed out. Please try again.'
   if (!error.response) return 'Could not reach the backend. Start FastAPI and try again.'
 
   const { status } = error.response
   if (status === 400) {
+    if (datasetId && typeof error.response.data?.error === 'string') return error.response.data.error
     return 'That question is currently unsupported. Try one of the example questions.'
   }
   if (status === 422) return 'Enter a question between 1 and 500 characters.'

@@ -8,6 +8,7 @@ from time import monotonic
 from starlette.responses import JSONResponse
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
+from .dataset_routes import DATASETS_PATH
 from .upload_routes import CSV_UPLOAD_PATH
 
 
@@ -32,7 +33,7 @@ class PublicQueryLimits:
             return
         is_query = scope["method"] == "POST" and scope["path"] == "/api/query"
         is_chart = scope["method"] == "GET" and scope["path"].startswith("/api/dashboard/charts/")
-        is_upload = scope["method"] == "POST" and scope["path"] == CSV_UPLOAD_PATH
+        is_upload = scope["method"] == "POST" and scope["path"] in {CSV_UPLOAD_PATH, DATASETS_PATH}
         if is_query:
             requests, limit = self.requests, QUERIES_PER_MINUTE
         elif is_chart:

@@ -158,6 +158,9 @@ class ApiTests(unittest.TestCase):
                 "/api/database/info",
                 "/api/query",
                 "/api/uploads/csv/validate",
+                "/api/datasets",
+                "/api/datasets/{dataset_id}",
+                "/api/datasets/{dataset_id}/summary",
             },
         )
 

@@ -58,8 +58,80 @@ test('the release serves CSV previews from the same origin', async ({ page, base
   await page.getByLabel('CSV file', { exact: true }).setInputFiles({
     name: 'release.csv', mimeType: 'text/csv', buffer: Buffer.from('Name\nAda\n'),
   })
-  expect((await response).status()).toBe(200)
+  const preview = await response
+  expect(preview.status()).toBe(200)
+  expect(preview.headers()['cache-control']).toBe('no-store')
   await expect(page.getByRole('region', { name: 'CSV data preview' }).getByRole('cell', { name: 'Ada' })).toBeVisible()
+})
+
+test('the single-server release completes the CSV import, dashboard, query, and chart workflow', async ({ page, baseURL }) => {
+  const errors = []
+  page.on('pageerror', (error) => errors.push(error.message))
+  const selector = page.getByLabel('Active dataset')
+  const stats = page.getByRole('region', { name: 'Dashboard statistics' })
+  const chart = page.getByRole('region', { name: 'Chart preview' })
+  const table = page.getByRole('region', { name: 'Query result table' })
+
+  async function previewFile(name, contents) {
+    await page.getByRole('link', { name: 'Upload Dataset' }).click()
+    await page.getByLabel('CSV file', { exact: true }).setInputFiles({
+      name, mimeType: 'text/csv', buffer: Buffer.from(contents),
+    })
+    await expect(page.getByRole('region', { name: 'CSV data preview' })).toBeVisible()
+  }
+
+  async function importPreview(expectedStatus) {
+    const response = page.waitForResponse((reply) =>
+      reply.url() === `${baseURL}/api/datasets` && reply.request().method() === 'POST')
+    await page.getByRole('button', { name: 'Import dataset' }).click()
+    const result = await response
+    expect(result.status()).toBe(expectedStatus)
+    return result
+  }
+
+  await page.goto('/')
+  await expect(selector).toHaveValue('')
+  await expect(stats.locator('dd')).toHaveText(['24', '18', '90', '₹2,40,147'])
+  await previewFile('observations.csv', 'Location,Depth\nPune,12\nKochi,20\n')
+  await expect(page.getByRole('region', { name: 'CSV data preview' }).getByText('Pune')).toBeVisible()
+  const imported = await importPreview(201)
+  expect(await imported.headerValue('set-cookie')).toMatch(/__Host-querypilot-dataset=.*;.*HttpOnly.*Secure/i)
+  const first = await imported.json()
+  await selector.selectOption(first.id)
+  await page.getByRole('link', { name: 'Dashboard' }).click()
+  await expect(page.getByRole('region', { name: 'Dataset overview' }).locator('dd'))
+    .toHaveText(['observations.csv', '2', '2', '100%'])
+  await page.getByRole('link', { name: 'Query workspace' }).click()
+  await page.getByLabel('Your question').fill('Show all rows.')
+  const query = page.waitForResponse(`${baseURL}/api/query`)
+  await page.getByRole('button', { name: 'Generate Query' }).click()
+  const result = await query
+  expect(result.status()).toBe(200)
+  expect(result.headers()['x-querypilot-engine']).toBe('mock')
+  await expect(page.locator('pre code')).toContainText('FROM uploaded_data')
+  await expect(table.getByRole('cell', { name: 'Pune' })).toBeVisible()
+  await expect(chart.locator('.recharts-bar-rectangle path')).toHaveCount(2)
+
+  await previewFile('other.csv', 'Place,Count\nBhopal,5\n')
+  await page.route(`${baseURL}/api/datasets`, (route) => route.fulfill({
+    status: 503, json: { detail: 'Temporary dataset storage is unavailable.' },
+  }), { times: 1 })
+  await importPreview(503)
+  await expect(page.getByRole('alert')).toContainText('Temporary dataset storage is unavailable.')
+  await expect(selector).toHaveValue(first.id)
+
+  const second = await (await importPreview(201)).json()
+  await selector.selectOption(second.id)
+  await page.getByRole('link', { name: 'Query workspace' }).click()
+  await expect(page.getByText('Querying other.csv')).toBeVisible()
+  await expect(page.locator('pre code')).toHaveCount(0)
+  await expect(table).toHaveCount(0)
+  await expect(chart).toHaveCount(0)
+  await selector.selectOption('')
+  await page.getByRole('link', { name: 'Dashboard' }).click()
+  await expect(stats.locator('dd')).toHaveText(['24', '18', '90', '₹2,40,147'])
+  await expect(page.getByRole('region', { name: 'Sales analytics' }).locator('svg.recharts-surface')).toHaveCount(3)
+  expect(errors).toEqual([])
 })
 
 test('the query workspace shows the rate limit while the dashboard still loads', async ({ page }) => {

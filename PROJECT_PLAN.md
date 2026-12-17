@@ -73,3 +73,13 @@ Build one phase at a time. Each phase ends with a small check you can run and ex
 - Add a file picker, drag-and-drop upload, validation feedback, and a responsive preview to the dashboard.
 - Keep uploaded rows in temporary memory for validation and preview. Preserve the sample database and query workflow.
 - **Verified** 101 backend tests, 22 Playwright tests, and the production frontend build.
+
+## Phase 12 — Active Dataset
+
+- **12.1** Audit the architecture for private temporary datasets and request-level selection.
+- **12.2** Import CSVs into separate temporary SQLite databases and expose session-owned metadata and deletion.
+- **12.3** Select an uploaded dataset for the dashboard and display its summary and completeness.
+- **12.4** Run Query Workspace questions against the selected dataset using CSV templates or local Ollama, with dataset-specific SQL validation and read-only execution.
+- **12.5** Chart uploaded CSV query results with automatic or manual axes, using bar charts for categories and line charts for dates and times.
+- **12.6** Verify the CSV-to-chart workflow, review dataset isolation and resource limits, and prepare the Phase 12 Blueprint. Applying the Blueprint and verifying Phase 12 on Render require separate approval.
+- **Verified locally** 137 backend tests, 39 Playwright tests, the production build, and the Blueprint entry point in mock mode.

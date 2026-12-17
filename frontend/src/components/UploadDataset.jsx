@@ -1,6 +1,6 @@
 import { FileUp } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
-import { getUploadError, validateCsv } from '../api.js'
+import { getUploadError, importCsv, validateCsv } from '../api.js'
 import { formatNumber } from '../format.js'
 import DataTable from './DataTable.jsx'
 import { ErrorNotice, LoadingMessage } from './Feedback.jsx'
@@ -25,7 +25,7 @@ function isDatasetPreview(data) {
   )
 }
 
-function DatasetPreview({ dataset, onRemove }) {
+function DatasetPreview({ dataset, onRemove, onImport, importing, imported }) {
   const { filename, file_size, total_rows, total_columns, columns, non_empty_counts, preview } = dataset
   const details = [
     ['Filename', filename],
@@ -39,9 +39,16 @@ function DatasetPreview({ dataset, onRemove }) {
       <section aria-labelledby="dataset-summary" className="card min-w-0 p-4 sm:p-5">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <h2 id="dataset-summary" className="section-title">Dataset summary</h2>
-          <button type="button" className="secondary-button" onClick={onRemove}>Remove preview</button>
+          <div className="flex flex-wrap gap-2">
+            <button type="button" className="secondary-button" onClick={onRemove} disabled={importing}>Remove preview</button>
+            <button type="button" className="primary-button" onClick={onImport} disabled={importing || imported}>
+              Import dataset
+            </button>
+          </div>
         </div>
         <p role="status" className="mt-2 text-sm font-medium text-accent">CSV validated successfully.</p>
+        {importing && <LoadingMessage>Importing CSV…</LoadingMessage>}
+        {imported && <p role="status" className="mt-2 text-sm text-accent">Dataset imported. Choose it from Active dataset.</p>}
         <dl className="mt-4 grid gap-3 text-sm sm:grid-cols-2">
           {details.map(([label, value]) => (
             <div key={label} className="min-w-0">
@@ -73,15 +80,18 @@ function DatasetPreview({ dataset, onRemove }) {
   )
 }
 
-export default function UploadDataset() {
+export default function UploadDataset({ onImport }) {
   const input = useRef(null)
   const browse = useRef(null)
   const restoreBrowseFocus = useRef(false)
   const upload = useRef(null)
+  const previewFile = useRef(null)
   const [dataset, setDataset] = useState(null)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
   const [dragging, setDragging] = useState(false)
+  const [importing, setImporting] = useState(false)
+  const [imported, setImported] = useState(false)
 
   useEffect(() => () => upload.current?.abort(), [])
 
@@ -94,7 +104,30 @@ export default function UploadDataset() {
 
   function removePreview() {
     restoreBrowseFocus.current = true
+    previewFile.current = null
+    setImported(false)
+    setError('')
     setDataset(null)
+  }
+
+  async function importPreview() {
+    if (upload.current || !previewFile.current || imported) return
+    const controller = new AbortController()
+    upload.current = controller
+    setError('')
+    setImporting(true)
+    try {
+      await importCsv(previewFile.current, controller.signal)
+      if (!controller.signal.aborted) {
+        setImported(true)
+        onImport()
+      }
+    } catch (failure) {
+      if (!controller.signal.aborted) setError(getUploadError(failure))
+    } finally {
+      upload.current = null
+      if (!controller.signal.aborted) setImporting(false)
+    }
   }
 
   async function selectFiles(files) {
@@ -124,6 +157,7 @@ export default function UploadDataset() {
         setError('The server returned an invalid CSV preview. Please try uploading again.')
         return
       }
+      previewFile.current = file
       setDataset(result)
     } catch (failure) {
       if (!controller.signal.aborted) setError(getUploadError(failure))
@@ -135,9 +169,9 @@ export default function UploadDataset() {
 
   return (
     <div className="min-w-0 space-y-4">
-      <p className="text-sm text-muted">QueryPilot inspects your file for this preview only. The dataset isn’t saved or available for queries.</p>
+      <p className="text-sm text-muted">Preview your CSV before importing it. Datasets expire after 30 minutes and may disappear sooner if the server restarts, goes idle, or redeploys.</p>
       {dataset ? (
-        <DatasetPreview dataset={dataset} onRemove={removePreview} />
+        <DatasetPreview dataset={dataset} onRemove={removePreview} onImport={importPreview} importing={importing} imported={imported} />
       ) : (
         <section aria-label="CSV upload" className="card p-4 sm:p-5">
           <div
@@ -177,9 +211,9 @@ export default function UploadDataset() {
             </button>
             {loading && <LoadingMessage>Uploading and validating CSV…</LoadingMessage>}
           </div>
-          {error && <div className="mt-4"><ErrorNotice message={error} /></div>}
         </section>
       )}
+      {error && <ErrorNotice message={error} />}
     </div>
   )
 }
