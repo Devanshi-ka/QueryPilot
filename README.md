@@ -216,6 +216,8 @@ The preview uses bounded memory. To keep a temporary dataset for the Dashboard, 
 
 The selection follows you between pages until you reload the app. Both the dashboard and Query Workspace use the active dataset. An expired dataset stays selected with an error, so you can explicitly choose another dataset or **Sample Database**. Customers, Products, and Orders pages continue to show sample records.
 
+Open **Dataset Management** to see the files imported in your session, their row and column counts, and when they expire. Choose **Delete** next to a file and confirm. Deleting the active dataset returns you to **Sample Database** and clears its query results, SQL, and charts. Deleting another file leaves your active dataset and its results in place.
+
 ### Ask questions about an imported CSV
 
 Select an imported CSV under **Active dataset**, then open **Query workspace**. Mock mode supports these questions:

@@ -131,6 +131,14 @@ test('the single-server release completes the CSV import, dashboard, query, and 
   await page.getByRole('link', { name: 'Dashboard' }).click()
   await expect(stats.locator('dd')).toHaveText(['24', '18', '90', '₹2,40,147'])
   await expect(page.getByRole('region', { name: 'Sales analytics' }).locator('svg.recharts-surface')).toHaveCount(3)
+  await page.getByRole('link', { name: 'Dataset Management' }).click()
+  await page.getByRole('button', { name: 'Delete other.csv' }).click()
+  const deletion = page.waitForResponse((response) =>
+    response.url() === `${baseURL}/api/datasets/${second.id}` && response.request().method() === 'DELETE')
+  await page.getByRole('dialog').getByRole('button', { name: 'Delete dataset' }).click()
+  expect((await deletion).status()).toBe(204)
+  await expect(page.getByText('Deleted other.csv.')).toBeVisible()
+  await expect(selector.getByRole('option', { name: 'other.csv' })).toHaveCount(0)
   expect(errors).toEqual([])
 })
 

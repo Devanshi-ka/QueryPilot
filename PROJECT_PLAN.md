@@ -83,3 +83,7 @@ Build one phase at a time. Each phase ends with a small check you can run and ex
 - **12.5** Chart uploaded CSV query results with automatic or manual axes, using bar charts for categories and line charts for dates and times.
 - **12.6** Verify the CSV-to-chart workflow, review dataset isolation and resource limits, and prepare the Phase 12 Blueprint. Applying the Blueprint and verifying Phase 12 on Render require separate approval.
 - **Verified locally** 137 backend tests, 39 Playwright tests, the production build, and the Blueprint entry point in mock mode.
+
+## Phase 13 — Dataset management
+
+- **13.1** List session-owned uploads and let visitors confirm deletion. Return to the Sample Database after deleting the active dataset.

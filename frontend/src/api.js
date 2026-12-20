@@ -59,6 +59,22 @@ export async function getDatasets(signal) {
   return response.data
 }
 
+export async function deleteDataset(id) {
+  const response = await datasetsApi.delete(`/datasets/${encodeURIComponent(id)}`)
+  if (response.status !== 204) throw new Error('Unexpected dataset deletion response.')
+}
+
+export function getDatasetDeletionError(error) {
+  if (isUnavailableDataset(error)) {
+    return 'This dataset is no longer available. It may have expired, already been deleted, or your session may have ended.'
+  }
+  if (axios.isAxiosError(error)) {
+    if ([401, 403].includes(error.response?.status)) return 'This session is not allowed to delete the dataset.'
+    if (!error.response) return 'Could not confirm deletion. Check your connection and try again.'
+  }
+  return 'Could not delete the dataset. Please try again.'
+}
+
 export async function getDatasetSummary(id, signal) {
   try {
     const response = await datasetsApi.get(`/datasets/${encodeURIComponent(id)}/summary`, { signal })

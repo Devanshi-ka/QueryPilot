@@ -239,6 +239,16 @@ class DatasetTests(unittest.TestCase):
             self.assertTrue(entry.path.exists())
         self.assertEqual(self.files(), [])
 
+    def test_delete_reports_expired_datasets_as_not_found(self):
+        _, data = self.imported()
+        path = f"{DATASETS}/{data['id']}"
+        with patch("backend.app.dataset_registry.time", return_value=time() + DATASET_SECONDS + 1):
+            response = self.client.delete(path, headers={"Origin": ORIGIN})
+        self.assertEqual(response.status_code, 404)
+        self.assertEqual(response.json(), {"detail": "Dataset not found."})
+        self.assertEqual(self.client.get(DATASETS).json(), [])
+        self.assertEqual(self.files(), [])
+
     def test_concurrent_import_reservation_is_enforced_before_file_parsing(self):
         with patch("backend.app.dataset_registry.MAX_CONCURRENT_IMPORTS", 1):
             with self.registry.reserve("owner-in-flight"):

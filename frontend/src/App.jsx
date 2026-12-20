@@ -1,9 +1,10 @@
 import {
-  FileUp, LayoutDashboard, Package, ShoppingCart, Terminal, UsersRound,
+  Database, FileUp, LayoutDashboard, Package, ShoppingCart, Terminal, UsersRound,
 } from 'lucide-react'
-import { lazy, Suspense, useEffect, useState } from 'react'
-import { getDatasetError, getDatasets } from './api.js'
+import { lazy, Suspense, useEffect, useRef, useState } from 'react'
+import { deleteDataset, getDatasetError, getDatasets, isUnavailableDataset } from './api.js'
 import CsvDatasetDashboard from './components/CsvDatasetDashboard.jsx'
+import DatasetManagement from './components/DatasetManagement.jsx'
 import DatasetSelector from './components/DatasetSelector.jsx'
 import { LoadingMessage } from './components/Feedback.jsx'
 import Overview from './components/Overview.jsx'
@@ -40,6 +41,10 @@ const pages = [
     id: 'upload', label: 'Upload Dataset', icon: FileUp,
     description: 'Check a CSV file and preview its first 10 data rows.',
   },
+  {
+    id: 'datasets', label: 'Dataset Management', icon: Database,
+    description: 'Review and delete the CSV datasets imported in this session.',
+  },
 ]
 
 function currentPage() {
@@ -49,6 +54,8 @@ function currentPage() {
 export default function App() {
   const [page, setPage] = useState(currentPage)
   const [selectedDataset, setSelectedDataset] = useState(null)
+  const [deletingDataset, setDeletingDataset] = useState(false)
+  const deletionPending = useRef(false)
   const available = useApiData(getDatasets, getDatasetError)
   const showWorkspace = page.id === 'query' || page.id === 'dashboard'
   const showSampleRecords = ['customers', 'products', 'orders'].includes(page.id)
@@ -61,6 +68,24 @@ export default function App() {
     window.addEventListener('hashchange', updatePage)
     return () => window.removeEventListener('hashchange', updatePage)
   }, [])
+
+  async function removeDataset(id) {
+    if (deletionPending.current) return false
+    deletionPending.current = true
+    setDeletingDataset(true)
+    try {
+      await deleteDataset(id)
+      setSelectedDataset((current) => current?.id === id ? null : current)
+      available.retry()
+      return true
+    } catch (error) {
+      if (isUnavailableDataset(error)) available.retry()
+      throw error
+    } finally {
+      deletionPending.current = false
+      setDeletingDataset(false)
+    }
+  }
 
   return (
     <div className="min-h-dvh md:grid md:grid-cols-[220px_minmax(0,1fr)] xl:grid-cols-[234px_minmax(0,1fr)]">
@@ -105,6 +130,9 @@ export default function App() {
             />
           </div>
           {page.id === 'upload' && <UploadDataset onImport={available.retry} />}
+          {page.id === 'datasets' && (
+            <DatasetManagement available={available} activeId={selectedDataset?.id} deleting={deletingDataset} onDelete={removeDataset} />
+          )}
           {showSampleRecords && <RecordsPage key={page.id} collection={page.id} title={page.label} />}
         </main>
       </div>
