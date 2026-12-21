@@ -25,7 +25,7 @@ function isDatasetPreview(data) {
   )
 }
 
-function DatasetPreview({ dataset, onRemove, onImport, importing, imported }) {
+function DatasetPreview({ dataset, onRemove, onImport, importing, imported, onOpenSummary }) {
   const { filename, file_size, total_rows, total_columns, columns, non_empty_counts, preview } = dataset
   const details = [
     ['Filename', filename],
@@ -41,14 +41,19 @@ function DatasetPreview({ dataset, onRemove, onImport, importing, imported }) {
           <h2 id="dataset-summary" className="section-title">Dataset summary</h2>
           <div className="flex flex-wrap gap-2">
             <button type="button" className="secondary-button" onClick={onRemove} disabled={importing}>Remove preview</button>
-            <button type="button" className="primary-button" onClick={onImport} disabled={importing || imported}>
+            <button type="button" className="primary-button" onClick={onImport} disabled={importing || Boolean(imported)}>
               Import dataset
             </button>
           </div>
         </div>
         <p role="status" className="mt-2 text-sm font-medium text-accent">CSV validated successfully.</p>
         {importing && <LoadingMessage>Importing CSV…</LoadingMessage>}
-        {imported && <p role="status" className="mt-2 text-sm text-accent">Dataset imported. Choose it from Active dataset.</p>}
+        {imported && (
+          <div className="mt-2 flex flex-wrap items-center gap-3">
+            <p role="status" className="text-sm text-accent">Dataset imported.</p>
+            <button type="button" className="primary-button" onClick={() => onOpenSummary(imported)}>View summary</button>
+          </div>
+        )}
         <dl className="mt-4 grid gap-3 text-sm sm:grid-cols-2">
           {details.map(([label, value]) => (
             <div key={label} className="min-w-0">
@@ -80,7 +85,7 @@ function DatasetPreview({ dataset, onRemove, onImport, importing, imported }) {
   )
 }
 
-export default function UploadDataset({ onImport }) {
+export default function UploadDataset({ onImport, onOpenSummary }) {
   const input = useRef(null)
   const browse = useRef(null)
   const restoreBrowseFocus = useRef(false)
@@ -91,7 +96,7 @@ export default function UploadDataset({ onImport }) {
   const [error, setError] = useState('')
   const [dragging, setDragging] = useState(false)
   const [importing, setImporting] = useState(false)
-  const [imported, setImported] = useState(false)
+  const [imported, setImported] = useState(null)
 
   useEffect(() => () => upload.current?.abort(), [])
 
@@ -105,7 +110,7 @@ export default function UploadDataset({ onImport }) {
   function removePreview() {
     restoreBrowseFocus.current = true
     previewFile.current = null
-    setImported(false)
+    setImported(null)
     setError('')
     setDataset(null)
   }
@@ -117,9 +122,9 @@ export default function UploadDataset({ onImport }) {
     setError('')
     setImporting(true)
     try {
-      await importCsv(previewFile.current, controller.signal)
+      const importedDataset = await importCsv(previewFile.current, controller.signal)
       if (!controller.signal.aborted) {
-        setImported(true)
+        setImported(importedDataset)
         onImport()
       }
     } catch (failure) {
@@ -171,7 +176,8 @@ export default function UploadDataset({ onImport }) {
     <div className="min-w-0 space-y-4">
       <p className="text-sm text-muted">Preview your CSV before importing it. Datasets expire after 30 minutes and may disappear sooner if the server restarts, goes idle, or redeploys.</p>
       {dataset ? (
-        <DatasetPreview dataset={dataset} onRemove={removePreview} onImport={importPreview} importing={importing} imported={imported} />
+        <DatasetPreview dataset={dataset} onRemove={removePreview} onImport={importPreview} importing={importing}
+          imported={imported} onOpenSummary={onOpenSummary} />
       ) : (
         <section aria-label="CSV upload" className="card p-4 sm:p-5">
           <div

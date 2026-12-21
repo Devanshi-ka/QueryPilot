@@ -23,7 +23,7 @@ const pages = [
   },
   {
     id: 'query', label: 'Query workspace', icon: Terminal,
-    description: 'Write a question, inspect the generated SQL, and review the results.',
+    description: 'Ask in your own words and see the answer from your data.',
   },
   {
     id: 'customers', label: 'Customers', icon: UsersRound,
@@ -69,6 +69,11 @@ export default function App() {
     return () => window.removeEventListener('hashchange', updatePage)
   }, [])
 
+  function openDatasetSummary(dataset) {
+    setSelectedDataset(dataset)
+    window.location.hash = '#dashboard'
+  }
+
   async function removeDataset(id) {
     if (deletionPending.current) return false
     deletionPending.current = true
@@ -104,7 +109,7 @@ export default function App() {
               {page.label}
             </h1>
             <p className="mt-2 text-sm leading-6 text-muted">
-              {page.id === 'dashboard' && selectedDataset ? 'Explore the structure and completeness of your uploaded CSV.' : page.description}
+              {page.id === 'dashboard' && selectedDataset ? 'See what is in your uploaded file and where information is missing.' : page.description}
             </p>
             {selectedDataset && showSampleRecords && (
               <p className="mt-1 text-sm text-muted">This page uses the Sample Database.</p>
@@ -129,7 +134,7 @@ export default function App() {
               onUnavailable={available.retry}
             />
           </div>
-          {page.id === 'upload' && <UploadDataset onImport={available.retry} />}
+          {page.id === 'upload' && <UploadDataset onImport={available.retry} onOpenSummary={openDatasetSummary} />}
           {page.id === 'datasets' && (
             <DatasetManagement available={available} activeId={selectedDataset?.id} deleting={deletingDataset} onDelete={removeDataset} />
           )}

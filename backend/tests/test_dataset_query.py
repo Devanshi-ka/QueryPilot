@@ -117,6 +117,19 @@ class DatasetQueryTests(unittest.TestCase):
         self.assertEqual(empty["rows"], [])
         self.assertFalse(empty["truncated"])
 
+    def test_everyday_question_examples_use_existing_csv_reports(self):
+        owned = self.upload("Department\nSales\nSales\nSupport\n")
+        for question, rows in (
+            ("How many records are there?", [[3]]),
+            ("Show the first 10 records.", [["Sales"], ["Sales"], ["Support"]]),
+            ("Count records by Department.", [["Sales", 2], ["Support", 1]]),
+        ):
+            with self.subTest(question=question):
+                response = self.ask(owned, question)
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(response.json()["rows"], rows)
+        self.assertEqual(self.ask(owned, "Count records by Missing column.").status_code, 400)
+
     def test_ollama_uses_only_resolved_schema_and_supports_empty_results(self):
         owned = self.upload('"Office #"\nCSV_CELL_PRIVATE\n')
 

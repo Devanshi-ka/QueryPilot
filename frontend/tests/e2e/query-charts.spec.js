@@ -17,7 +17,7 @@ async function selectCsv(page, baseURL, name, data) {
 
 async function query(page, question = 'Show all rows.') {
   await page.getByLabel('Your question').fill(question)
-  await page.getByRole('button', { name: 'Generate Query' }).click()
+  await page.getByRole('button', { name: 'Get answer' }).click()
 }
 
 test('numeric CSV strings produce bars, even when category labels repeat or are long on mobile', async ({ page, baseURL }) => {
@@ -89,7 +89,7 @@ test('identifier-like columns stay in the table without becoming measures', asyn
 test('header-only results show the empty table state without a chart', async ({ page, baseURL }) => {
   await selectCsv(page, baseURL, 'header-only.csv', 'Group,Amount\n')
   await query(page)
-  await expect(page.getByText('The query ran successfully, but no rows matched.')).toBeVisible()
+  await expect(page.getByText('No records matched your question.')).toBeVisible()
   await expect(chartRegion(page)).toHaveCount(0)
 })
 

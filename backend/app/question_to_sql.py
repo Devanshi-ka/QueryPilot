@@ -87,12 +87,12 @@ def generate_csv_sql(question: str, columns: tuple[DatasetColumn, ...]) -> str |
     ordered_rows = f"SELECT * FROM {UPLOADED_TABLE} ORDER BY rowid"
     if normalized in {"show all rows", "show rows", "list all rows"}:
         return ordered_rows
-    if normalized in {"show the first 10 rows", "show first 10 rows"}:
+    if normalized in {"show the first 10 rows", "show first 10 rows", "show the first 10 records"}:
         return f"{ordered_rows} LIMIT 10"
-    if normalized in {"count the total rows", "count total rows", "count rows", "count the rows"}:
+    if normalized in {"count the total rows", "count total rows", "count rows", "count the rows", "how many records are there"}:
         return f"SELECT COUNT(*) AS row_count FROM {UPLOADED_TABLE}"
 
-    group = re.fullmatch(r"count\s+records\s+grouped\s+by\s+(.+)", question, flags=re.DOTALL)
+    group = re.fullmatch(r"count\s+records\s+(?:grouped\s+)?by\s+(.+)", question, flags=re.DOTALL)
     if group:
         label = group[1].strip()
         for candidate in (label, label.removesuffix(".").strip() if label.endswith(".") else label):

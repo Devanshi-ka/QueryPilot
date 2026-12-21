@@ -13,8 +13,9 @@ from threading import Lock
 from time import time
 from uuid import uuid4
 
-from .csv_preview import MAX_FILE_BYTES
+from .csv_preview import MAX_COLUMNS, MAX_FILE_BYTES
 from .dataset_import import DatasetColumn, MAX_DATABASE_BYTES
+from .dataset_profile import COLUMN_VALUE_BUDGET_BYTES, ColumnProfile
 
 
 DATASET_SECONDS = 30 * 60
@@ -22,8 +23,11 @@ MAX_CONCURRENT_IMPORTS = 2
 MAX_DATASETS_PER_OWNER = 3
 MAX_OWNER_STORAGE = 96 * 1024 * 1024
 MAX_TOTAL_STORAGE = 128 * 1024 * 1024
-# Reserve worst-case Unicode label memory as well as SQLite space.
-IMPORT_RESERVATION = MAX_DATABASE_BYTES + 4 * MAX_FILE_BYTES + 256 * 1024
+# Reserve space for SQLite, Unicode labels and the in-progress column profiles.
+IMPORT_RESERVATION = (
+    MAX_DATABASE_BYTES + 4 * MAX_FILE_BYTES + 256 * 1024
+    + MAX_COLUMNS * (COLUMN_VALUE_BUDGET_BYTES + 4096)
+)
 logger = logging.getLogger(__name__)
 
 
@@ -54,6 +58,7 @@ class DatasetFile:
     retired: bool = False
     metadata: DatasetMetadata | None = None
     non_empty_counts: tuple[int, ...] = ()
+    profiles: tuple[ColumnProfile, ...] = ()
 
 
 class DatasetRegistry:
@@ -128,11 +133,11 @@ class DatasetRegistry:
 
     def publish(
         self, entry: DatasetFile, filename: str, rows: int, columns: tuple[DatasetColumn, ...],
-        non_empty_counts: tuple[int, ...],
+        non_empty_counts: tuple[int, ...], profiles: tuple[ColumnProfile, ...],
     ) -> DatasetMetadata:
         size = entry.path.stat().st_size + getsizeof(filename) + sum(
             getsizeof(column.label) + getsizeof(column.sql_name) + 256 for column in columns
-        )
+        ) + sum(profile.retained_bytes() for profile in profiles)
         if size > entry.storage:
             raise DatasetError(507, "The dataset exceeds temporary storage capacity.")
         now = time()
@@ -146,6 +151,7 @@ class DatasetRegistry:
             entry.storage = size
             entry.metadata = metadata
             entry.non_empty_counts = non_empty_counts
+            entry.profiles = profiles
         return metadata
 
     def _owned_file(self, owner: str | None, dataset_id: str) -> DatasetFile:

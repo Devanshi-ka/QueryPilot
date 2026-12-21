@@ -79,12 +79,13 @@ export async function getDatasetSummary(id, signal) {
   try {
     const response = await datasetsApi.get(`/datasets/${encodeURIComponent(id)}/summary`, { signal })
     const data = response.data
-    if (typeof data?.filename !== 'string' || !Number.isInteger(data.row_count)
+    if (typeof data?.filename !== 'string' || !Number.isInteger(data.row_count) || data.row_count < 0
       || !Number.isInteger(data.column_count) || !Array.isArray(data.columns)
       || data.columns.length !== data.column_count
       || !(data.completeness_percent === null || Number.isFinite(data.completeness_percent))
       || !data.columns.every((column) => typeof column?.label === 'string'
-        && Number.isInteger(column.non_empty_count))) {
+        && Number.isInteger(column.non_empty_count)
+        && column.non_empty_count >= 0 && column.non_empty_count <= data.row_count)) {
       throw new Error('Invalid dataset summary.')
     }
     return data
@@ -97,7 +98,7 @@ export async function getDatasetSummary(id, signal) {
 export function getDatasetError(error) {
   if (axios.isAxiosError(error)) {
     if (error.code === 'ECONNABORTED') return 'The dataset request timed out. Please try again.'
-    if (!error.response) return 'Could not reach the backend. Check your connection and try again.'
+    if (!error.response) return 'Could not connect to QueryPilot. Check your connection and try again.'
   }
   return 'Could not load dataset information. Please try again.'
 }

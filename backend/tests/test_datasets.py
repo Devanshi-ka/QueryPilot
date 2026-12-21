@@ -12,6 +12,7 @@ from uuid import uuid4
 
 from fastapi.testclient import TestClient
 
+from backend.app.dataset_profile import ColumnProfiler
 from backend.app.dataset_registry import DATASET_SECONDS, IMPORT_RESERVATION
 from backend.app.main import PUBLIC_DATASET_ORIGIN, create_app
 from backend.database.seed import initialize_database
@@ -68,17 +69,42 @@ class DatasetTests(unittest.TestCase):
             self.assertEqual(db.execute("SELECT * FROM uploaded_data").fetchall(), [])
 
     def test_full_row_limit_imports_all_records_and_one_more_row_is_rejected(self):
-        record = b"00123," + b"x" * 94 + b"\n"
-        data = b"ID,Note\n" + record * 50_000
+        records = b"".join(f"00123,{index:05d}{'x' * 89}\n".encode() for index in range(50_000))
+        data = b"ID,Note\n" + records
         _, result = self.imported(data=data)
         self.assertEqual(result["row_count"], 50_000)
         with closing(sqlite3.connect(self.files()[0].as_uri() + "?mode=ro", uri=True)) as db:
             self.assertEqual(db.execute("SELECT COUNT(*), MIN(col_1) FROM uploaded_data").fetchone(), (50_000, "00123"))
-        self.assertEqual(self.upload(data + record).status_code, 400)
+        summary = self.client.get(f"{DATASETS}/{result['id']}/summary").json()
+        identifier, note = summary["columns"]
+        self.assertEqual(identifier["data_type"], "Text")
+        self.assertEqual(identifier["frequent_values"], [{"value": "00123", "count": 50_000}])
+        self.assertEqual(note["non_empty_count"], 50_000)
+        self.assertIsNone(note["distinct_count"])
+        self.assertIsNone(note["frequent_values"])
+        self.assertIn("distinct_count", note["unavailable"])
+        self.assertEqual(self.upload(data + b"00123,one more\n").status_code, 400)
         self.assertEqual(len(self.files()), 1)
 
+    def test_repeat_summary_reads_use_the_imported_profile_without_profiling_again(self):
+        with patch("backend.app.dataset_import.ColumnProfiler", wraps=ColumnProfiler) as profiler:
+            _, data = self.imported(data=b"ID,Note\n00123,Hello\n,\n")
+            self.assertEqual(profiler.call_count, data["column_count"])
+
+        path = f"{DATASETS}/{data['id']}/summary"
+        with (
+            patch("backend.app.dataset_profile.ColumnProfiler.add", side_effect=AssertionError("Profile rebuilt")),
+            patch("sqlite3.connect", side_effect=AssertionError("Summary opened SQLite")),
+        ):
+            first = self.client.get(path)
+            second = self.client.get(path)
+        self.assertEqual((first.status_code, second.status_code), (200, 200))
+        self.assertEqual(first.json(), second.json())
+        self.assertEqual(first.json()["row_count"], 2)
+        self.assertEqual([column["empty_count"] for column in first.json()["columns"]], [1, 1])
+
     def test_duplicate_headers_and_invalid_csv_leave_no_files(self):
-        for body in (b"Name, NAME\nA,B", b'Name\nA"bad', b"Name\n\xff"):
+        for body in (b"Name, NAME\nA,B", b'Name\nA"bad', b"Name\n\xff", b"Name,City\nAda,Pune\n\n"):
             with self.subTest(body=body):
                 self.assertEqual(self.upload(body).status_code, 400)
                 self.assertEqual(self.files(), [])
@@ -117,38 +143,120 @@ class DatasetTests(unittest.TestCase):
 
     def test_summary_counts_nonblank_cells_and_keeps_header_labels(self):
         _, dataset = self.imported(data=b" ID ,Name,Note\n00123,Ada,\n,  ,0\n")
-        response = self.client.get(f"{DATASETS}/{dataset['id']}/summary")
+        with patch("sqlite3.connect", side_effect=AssertionError("The summary must not open SQLite")):
+            response = self.client.get(f"{DATASETS}/{dataset['id']}/summary")
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.headers["cache-control"], "no-store")
-        self.assertEqual(response.json(), {
+        summary = response.json()
+        self.assertEqual({key: value for key, value in summary.items() if key != "columns"}, {
             "filename": "records.csv", "row_count": 2, "column_count": 3,
             "completeness_percent": 50.0,
-            "columns": [
-                {"label": " ID ", "non_empty_count": 1},
-                {"label": "Name", "non_empty_count": 1},
-                {"label": "Note", "non_empty_count": 1},
-            ],
         })
+        columns = summary["columns"]
+        self.assertEqual([col["label"] for col in columns], [" ID ", "Name", "Note"])
+        self.assertEqual([col["data_type"] for col in columns], ["Text", "Text", "Numbers"])
+        self.assertEqual([col["record_count"] for col in columns], [2, 2, 2])
+        self.assertEqual([col["empty_count"] for col in columns], [1, 1, 1])
+        self.assertEqual([col["non_empty_count"] for col in columns], [1, 1, 1])
+        self.assertEqual([col["distinct_count"] for col in columns], [1, 1, 1])
+        self.assertEqual(columns[0]["frequent_values"], [{"value": "00123", "count": 1}])
+        self.assertEqual(columns[2]["numbers"], {"minimum": "0", "maximum": "0", "average": "0"})
+        self.assertIsNone(columns[0]["numbers"])
+        self.assertIsNone(columns[2]["dates"])
+        self.assertIsNone(columns[2]["frequent_values"])
+        self.assertTrue(all(col["unavailable"] == {} for col in columns))
+        self.assertTrue(all("sql_name" not in col for col in columns))
+
+    def test_summary_returns_dates_and_explicit_unavailable_counts(self):
+        body = "Dates,City\n2024-02-29,Pune\n2023-12-02," + "x" * 129 + "\n"
+        _, dataset = self.imported(data=body.encode())
+        summary = self.client.get(f"{DATASETS}/{dataset['id']}/summary").json()
+        dates, city = summary["columns"]
+        self.assertEqual(dates["dates"], {"earliest": "2023-12-02", "latest": "2024-02-29"})
+        self.assertEqual(dates["data_type"], "Dates")
+        self.assertEqual(city["non_empty_count"], 2)
+        self.assertIsNone(city["distinct_count"])
+        self.assertIsNone(city["frequent_values"])
+        self.assertEqual(set(city["unavailable"]), {"distinct_count", "frequent_values"})
+        self.assertIn("analysis limits", city["unavailable"]["distinct_count"])
+
+    def test_summary_preserves_base_counts_when_profiles_are_missing_or_incomplete(self):
+        _, dataset = self.imported(data=b" Town ,Amount\nPune,12\nDelhi,\n")
+        entry = self.registry.files[dataset["id"]]
+        stored = entry.profiles
+        for profiles in (stored[:1], ()):
+            with self.subTest(profiles=profiles):
+                entry.profiles = profiles
+                with patch("sqlite3.connect", side_effect=AssertionError("The summary must not open SQLite")):
+                    response = self.client.get(f"{DATASETS}/{dataset['id']}/summary")
+                self.assertEqual(response.status_code, 200)
+                summary = response.json()
+                self.assertEqual(summary["column_count"], 2)
+                self.assertEqual(summary["completeness_percent"], 75.0)
+                town, amount = summary["columns"]
+                self.assertEqual((town["label"], town["non_empty_count"]), (" Town ", 2))
+                self.assertEqual((amount["label"], amount["non_empty_count"]), ("Amount", 1))
+                self.assertEqual(amount["record_count"], 2)
+                self.assertEqual(amount["empty_count"], 1)
+                self.assertIsNone(amount["data_type"])
+                self.assertIsNone(amount["distinct_count"])
+                self.assertIn("Import the file again", amount["unavailable"]["profile"])
+                self.assertEqual(town["data_type"], "Text" if profiles else None)
+
+    def test_wide_summary_bounds_frequent_values_and_omits_sql_names(self):
+        headings = ",".join(f"Label {i}" for i in range(100))
+        values = [f"{'🌍' * 127}{i}" for i in range(6)]
+        body = "\n".join([headings, *[",".join([value] * 100) for value in values]])
+        _, dataset = self.imported(data=body.encode())
+        response = self.client.get(f"{DATASETS}/{dataset['id']}/summary")
+        self.assertEqual(response.status_code, 200)
+        columns = response.json()["columns"]
+        self.assertEqual(len(columns), 100)
+        self.assertLess(len(response.content), 320_000)
+        self.assertNotIn("sql_name", response.text)
+        for i, column in enumerate(columns):
+            self.assertEqual(column["label"], f"Label {i}")
+            self.assertEqual(column["distinct_count"], 6)
+            self.assertEqual(column["frequent_values"], [{"value": value, "count": 1} for value in values[:5]])
 
     def test_header_only_summary_has_no_completeness_percentage(self):
         _, dataset = self.imported(data=b"Name,City\n")
         response = self.client.get(f"{DATASETS}/{dataset['id']}/summary")
         self.assertEqual(response.status_code, 200)
         self.assertIsNone(response.json()["completeness_percent"])
-        self.assertEqual([column["non_empty_count"] for column in response.json()["columns"]], [0, 0])
+        columns = response.json()["columns"]
+        self.assertEqual([column["non_empty_count"] for column in columns], [0, 0])
+        for column in columns:
+            self.assertEqual(column["data_type"], "No values")
+            self.assertEqual(column["empty_count"], 0)
+            self.assertEqual(column["distinct_count"], 0)
+            self.assertEqual(column["unavailable"], {})
 
     def test_summary_hides_foreign_and_expired_datasets(self):
         _, dataset = self.imported()
         path = f"{DATASETS}/{dataset['id']}/summary"
         other = TestClient(self.app, base_url=ORIGIN)
         self.addCleanup(other.close)
+        anonymous = other.get(path)
+        self.imported(client=other)
         foreign = other.get(path)
         unknown = other.get(f"{DATASETS}/{uuid4().hex}/summary")
+        self.assertEqual((anonymous.status_code, anonymous.json()), (404, unknown.json()))
         self.assertEqual((foreign.status_code, foreign.json()), (404, unknown.json()))
         self.assertEqual(unknown.status_code, 404)
         with patch("backend.app.dataset_registry.time", return_value=time() + DATASET_SECONDS + 1):
             expired = self.client.get(path)
         self.assertEqual((expired.status_code, expired.json()), (404, unknown.json()))
+
+    def test_summary_becomes_unavailable_after_deletion(self):
+        _, dataset = self.imported()
+        path = f"{DATASETS}/{dataset['id']}"
+        self.assertEqual(self.client.get(f"{path}/summary").status_code, 200)
+        self.assertEqual(self.client.delete(path, headers={"Origin": ORIGIN}).status_code, 204)
+        deleted = self.client.get(f"{path}/summary")
+        self.assertEqual(deleted.status_code, 404)
+        self.assertEqual(deleted.json(), {"detail": "Dataset not found."})
+        self.assertEqual(deleted.headers["cache-control"], "no-store")
 
     def test_independent_visitors_cannot_list_read_or_delete_each_others_datasets(self):
         _, first = self.imported()

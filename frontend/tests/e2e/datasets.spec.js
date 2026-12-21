@@ -17,7 +17,7 @@ async function seed(page, baseURL, name, csv = 'Name,City\nAda,Delhi\nSam,\n') {
 
 async function ask(page, question) {
   await page.getByLabel('Your question').fill(question)
-  await page.getByRole('button', { name: 'Generate Query' }).click()
+  await page.getByRole('button', { name: 'Get answer' }).click()
 }
 
 test('selector shows loading and an empty list while keeping the Sample Database available', async ({ page }) => {
@@ -52,8 +52,8 @@ test('import refreshes the selector and switching datasets updates the dashboard
   await expect(activeDataset(page).getByRole('option', { name: 'people.csv' })).toBeAttached()
   await page.getByRole('link', { name: 'Dashboard' }).click()
   await activeDataset(page).selectOption({ label: 'people.csv' })
-  await expect(summary(page).locator('dd')).toHaveText(['people.csv', '2', '2', '75%'])
-  await expect(summary(page).getByRole('row', { name: 'City 1' })).toBeVisible()
+  await expect(summary(page).locator(':scope > dl dd')).toHaveText(['people.csv', '2', '2', '75%'])
+  await expect(summary(page).getByRole('row', { name: /City Text 1 1/ })).toBeVisible()
   await expect(sampleStats(page)).toHaveCount(0)
   await expect(page.getByRole('region', { name: 'Sales analytics' })).toHaveCount(0)
   await page.getByRole('link', { name: 'Products' }).click()
@@ -65,6 +65,120 @@ test('import refreshes the selector and switching datasets updates the dashboard
   await expect(summary(page)).toHaveCount(0)
 })
 
+test('View summary opens the imported profile on mobile with no extra summary request for details', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  let requests = 0
+  await page.route(`${api}/*/summary`, (route) => {
+    requests += 1
+    return route.continue()
+  })
+  await page.goto('/#upload')
+  const header = `Department ${'long column name '.repeat(8).trim()}`
+  await page.getByLabel('CSV file').setInputFiles({
+    name: 'measurements.csv', mimeType: 'text/csv',
+    buffer: Buffer.from(`${header},Measurement,Recorded\nSales,10,2026-01-10\nSales,20,2026-01-12\nSupport,,\n`),
+  })
+  await page.getByRole('button', { name: 'Import dataset' }).click()
+  await page.getByRole('button', { name: 'View summary' }).click()
+  await expect(page).toHaveURL(/#dashboard$/)
+  await expect(activeDataset(page).locator('option:checked')).toHaveText('measurements.csv')
+  const profile = summary(page).getByRole('region', { name: 'Column information' })
+  await expect(profile.getByRole('row', { name: /Measurement Numbers 2 1/ })).toBeVisible()
+  await expect(profile.getByRole('row', { name: /Recorded Dates 2 1/ })).toBeVisible()
+  await expect(profile.getByRole('row', { name: /Department.*Text 3 0/ })).toBeVisible()
+  await expect(profile.getByText('Average value')).toBeHidden()
+  await profile.getByLabel('More details for Measurement').click()
+  await expect(profile.getByText('Average value')).toBeVisible()
+  await expect(profile.getByText('15', { exact: true })).toBeVisible()
+  await profile.getByLabel('More details for Recorded').click()
+  await expect(profile.getByText('2026-01-10', { exact: true })).toBeVisible()
+  await profile.getByLabel(`More details for ${header}`).click()
+  await expect(profile.getByText('Sales · 2 times', { exact: true })).toBeVisible()
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
+  expect(await profile.evaluate((element) => element.scrollWidth > element.clientWidth)).toBeTruthy()
+  expect(requests).toBe(1)
+  await activeDataset(page).selectOption('')
+  await expect(profile).toHaveCount(0)
+  await expect(sampleStats(page)).toBeVisible()
+})
+
+test('basic column counts stay visible when the profile is unavailable', async ({ page, baseURL }) => {
+  const owned = await seed(page, baseURL, 'basic.csv')
+  await page.route(`${api}/${owned.id}/summary`, (route) => route.fulfill({
+    json: {
+      filename: 'basic.csv', row_count: 2, column_count: 1, completeness_percent: 50,
+      columns: [{ label: 'Original name', non_empty_count: 1, data_type: null }],
+    },
+  }))
+  await page.goto('/')
+  await activeDataset(page).selectOption(owned.id)
+  const profile = summary(page).getByRole('region', { name: 'Column information' })
+  await expect(profile.getByRole('row', { name: /Original name Unknown 1 1/ })).toBeVisible()
+  await expect(profile.getByText('Import the file again to see more details.')).toBeVisible()
+})
+
+test('the uploaded dashboard leads from an everyday overview to answers and optional SQL', async ({ page, baseURL }) => {
+  const owned = await seed(page, baseURL, 'staff.csv',
+    'Department,Score,Start date,Note,Unfilled\nSales,10,2026-01-10,42,\nSales,20,2026-01-12,text,\nSupport,,,text,\n')
+  await page.goto('/')
+  await activeDataset(page).selectOption(owned.id)
+
+  const view = summary(page)
+  await expect(view.locator(':scope > dl dd')).toHaveText(['staff.csv', '3', '5', '66.7%'])
+  await expect(view.getByText('A record is one row in your uploaded file.')).toBeVisible()
+  const missing = view.getByRole('region', { name: 'Missing information' })
+  await expect(missing.getByText('5 empty cells across 3 columns.')).toBeVisible()
+  await expect(missing.getByText('Most empty cells: Unfilled · 3 empty cells.')).toBeVisible()
+
+  const profile = view.getByRole('region', { name: 'Column information' })
+  for (const [label, type] of [['Department', 'Text'], ['Score', 'Numbers'], ['Start date', 'Dates'], ['Note', 'Mixed values'], ['Unfilled', 'No values']]) {
+    await expect(profile.getByRole('row', { name: new RegExp(`${label} ${type}`) })).toBeVisible()
+  }
+  await expect(profile.getByText('Average value')).toBeHidden()
+  await profile.getByLabel('More details for Score').press('Enter')
+  await expect(profile.getByText('Average value')).toBeVisible()
+  await expect(profile.getByText('Lowest value')).toBeVisible()
+  await expect(profile.getByText('Highest value')).toBeVisible()
+
+  const button = page.getByRole('button', { name: 'Get answer' })
+  const results = page.getByRole('region', { name: 'Query result table' })
+  await page.getByRole('button', { name: 'How many records are there?' }).click()
+  await expect(page.getByLabel('Your question')).toBeFocused()
+  await button.click()
+  await expect(results.getByRole('columnheader', { name: 'Total records' })).toBeVisible()
+  await expect(results.getByRole('cell', { name: '3', exact: true })).toBeVisible()
+
+  await page.getByRole('button', { name: 'Show the first 10 records.' }).click()
+  await button.click()
+  await expect(results.getByRole('cell', { name: 'Support' })).toBeVisible()
+
+  await page.getByRole('button', { name: 'Count records by Department', exact: true }).click()
+  await button.click()
+  await expect(results.getByRole('columnheader', { name: 'Records', exact: true })).toBeVisible()
+  await expect(results.getByRole('row', { name: 'Sales 2' })).toBeVisible()
+  await expect(page.getByRole('region', { name: 'Chart preview' }).getByRole('group', { name: 'Bar chart' })).toBeVisible()
+  await expect(page.locator('pre code')).toBeHidden()
+  await page.getByText('Technical details', { exact: true }).press('Enter')
+  await expect(page.locator('pre code')).toBeVisible()
+  await expect(page.locator('pre code')).toContainText('GROUP BY col_1')
+  await page.getByText('Technical details', { exact: true }).press('Enter')
+  await expect(page.locator('pre code')).toBeHidden()
+})
+
+for (const width of [820, 390]) {
+  test(`friendly sections stay readable at ${width}px without suggesting a missing column`, async ({ page, baseURL }) => {
+    await page.setViewportSize({ width, height: 850 })
+    const owned = await seed(page, baseURL, 'reading.csv', 'Name,Score\nAda,7\n')
+    await page.goto('/')
+    await activeDataset(page).selectOption(owned.id)
+    await expect(summary(page).getByRole('region', { name: 'Missing information' })).toContainText('0 empty cells across 0 columns.')
+    await expect(summary(page).getByText('Most empty cells:', { exact: false })).toHaveCount(0)
+    await expect(page.getByRole('button', { name: 'How many records are there?' })).toBeVisible()
+    await expect(page.getByRole('button', { name: /Count records by/ })).toHaveCount(0)
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width)
+  })
+}
+
 test('an unavailable dataset stays selected, clears its summary, and refreshes the list', async ({ page, baseURL }) => {
   const expired = await seed(page, baseURL, 'expired.csv')
   await page.goto('/')
@@ -75,7 +189,7 @@ test('an unavailable dataset stays selected, clears its summary, and refreshes t
   await page.getByRole('link', { name: 'Products' }).click()
   const refreshed = page.waitForResponse((response) => response.url() === api && response.request().method() === 'GET')
   await page.getByRole('link', { name: 'Dashboard' }).click()
-  await expect(summary(page).getByRole('alert')).toContainText('expired or is unavailable')
+  await expect(summary(page).getByRole('alert')).toContainText('This dataset is no longer available.')
   expect(await (await refreshed).json()).toEqual([])
   await expect(activeDataset(page)).toHaveValue(expired.id)
   await expect(summary(page).locator('dd')).toHaveCount(0)
@@ -88,13 +202,14 @@ test('dataset list and summary failures offer independent retries', async ({ pag
   const owned = await seed(page, baseURL, 'retry.csv')
   await page.route(api, (route) => route.abort('failed'), { times: 1 })
   await page.goto('/')
-  const listError = page.getByRole('alert').filter({ hasText: 'Could not reach the backend' })
+  const listError = page.getByRole('alert').filter({ hasText: 'Could not connect to QueryPilot' })
   await listError.getByRole('button', { name: 'Try again' }).click()
   await page.route(`${api}/${owned.id}/summary`, (route) => route.abort('failed'), { times: 1 })
   await activeDataset(page).selectOption(owned.id)
-  await expect(summary(page).getByRole('alert')).toContainText('Could not reach the backend')
+  await expect(summary(page).getByRole('alert')).toContainText('Could not connect to QueryPilot')
   await summary(page).getByRole('button', { name: 'Try again' }).click()
   await expect(summary(page).getByText('retry.csv')).toBeVisible()
+  await expect(summary(page).getByRole('row', { name: /Name Text 2 0/ })).toBeVisible()
 })
 
 test('malformed successful API responses show recoverable errors for datasets and queries', async ({ page, baseURL }) => {
@@ -124,8 +239,8 @@ test('malformed successful API responses show recoverable errors for datasets an
 })
 
 test('a delayed summary cannot overwrite the dashboard after switching datasets', async ({ page, baseURL }) => {
-  const old = await seed(page, baseURL, 'old.csv')
-  const current = await seed(page, baseURL, 'current.csv')
+  const old = await seed(page, baseURL, 'old.csv', 'Old label\nAda\n')
+  const current = await seed(page, baseURL, 'current.csv', 'Current date\n2024-02-29\n')
   let release
   let completed
   const pending = new Promise((resolve) => { release = resolve })
@@ -146,7 +261,8 @@ test('a delayed summary cannot overwrite the dashboard after switching datasets'
   await activeDataset(page).selectOption(old.id)
   await started
   try {
-    await expect(summary(page).getByText('Loading dataset summary…')).toBeVisible()
+    await expect(summary(page).getByText('Preparing your dataset summary…')).toBeVisible()
+    await expect(summary(page).getByRole('region', { name: 'Column information' })).toHaveCount(0)
     await activeDataset(page).selectOption(current.id)
     await expect(summary(page).getByText('current.csv')).toBeVisible()
   } finally {
@@ -155,6 +271,8 @@ test('a delayed summary cannot overwrite the dashboard after switching datasets'
   await finished
   await expect(summary(page).getByText('current.csv')).toBeVisible()
   await expect(summary(page).getByText('old.csv')).toHaveCount(0)
+  await expect(summary(page).getByRole('row', { name: /Current date Dates 1 0/ })).toBeVisible()
+  await expect(summary(page).getByText('Old label', { exact: true })).toHaveCount(0)
 })
 
 test('a separate visitor cannot see an uploaded dataset in the selector', async ({ page, browser, baseURL }) => {
@@ -178,10 +296,11 @@ test('the query workspace sends the selected ID, shows CSV results, and omits th
   const dataset = await seed(page, baseURL, 'offices.csv', 'Employee 名,City\n00123,Tokyo\n456,Delhi\n')
   await page.goto('/#query')
   await activeDataset(page).selectOption(dataset.id)
-  await expect(page.getByText('Querying offices.csv')).toBeVisible()
+  await expect(page.getByText('Using offices.csv')).toBeVisible()
   const csvRequest = page.waitForRequest(query)
   await ask(page, 'Find entries in Tokyo.')
   expect((await csvRequest).postDataJSON()).toEqual({ question: 'Find entries in Tokyo.', dataset_id: dataset.id })
+  await page.getByText('Technical details', { exact: true }).click()
   await expect(page.getByText('Generated by Ollama')).toBeVisible()
   await expect(page.locator('pre code')).toContainText('FROM uploaded_data')
   const results = page.getByRole('region', { name: 'Query result table' })
@@ -191,7 +310,7 @@ test('the query workspace sends the selected ID, shows CSV results, and omits th
   await activeDataset(page).selectOption('')
   await expect(results).toHaveCount(0)
   await expect(page.locator('pre code')).toHaveCount(0)
-  await expect(page.getByText('Querying Sample Database')).toBeVisible()
+  await expect(page.getByText('Using Sample Database')).toBeVisible()
   const sampleRequest = page.waitForRequest(query)
   await ask(page, 'Calculate total sales.')
   expect((await sampleRequest).postDataJSON()).toEqual({ question: 'Calculate total sales.' })
@@ -221,9 +340,9 @@ test('switching datasets during a query prevents delayed SQL and rows from appea
   await activeDataset(page).selectOption(old.id)
   try {
     await ask(page, 'Show all rows.')
-    await expect(page.getByText('Running your query…')).toBeVisible()
+    await expect(page.getByText('Finding your answer…')).toBeVisible()
     await activeDataset(page).selectOption(current.id)
-    await expect(page.getByText('Running your query…')).toHaveCount(0)
+    await expect(page.getByText('Finding your answer…')).toHaveCount(0)
     await expect(page.locator('pre code')).toHaveCount(0)
     await expect(chart).toHaveCount(0)
     await ask(page, 'Show all rows.')
@@ -253,5 +372,5 @@ test('an unavailable CSV query keeps the selection and shows an actionable error
   await expect(page.getByRole('alert')).toContainText('expired or is unavailable')
   await expect(activeDataset(page)).toHaveValue(dataset.id)
   await expect(page.locator('pre code')).toHaveCount(0)
-  await expect(page.getByRole('button', { name: 'Generate Query' })).toBeEnabled()
+  await expect(page.getByRole('button', { name: 'Get answer' })).toBeEnabled()
 })

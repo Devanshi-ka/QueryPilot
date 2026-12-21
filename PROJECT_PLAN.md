@@ -87,3 +87,9 @@ Build one phase at a time. Each phase ends with a small check you can run and ex
 ## Phase 13 — Dataset management
 
 - **13.1** List session-owned uploads and let visitors confirm deletion. Return to the Sample Database after deleting the active dataset.
+- **13.2.1** Profile CSV columns during import and return stored types, missing-value counts, and bounded statistics in the dataset summary.
+- **13.2.2** Preserve the existing dataset summary fields and explain when detailed statistics are unavailable.
+- **13.2.3** Show the column profile automatically on the uploaded dataset dashboard and offer a direct link after import.
+- **13.2.4** Explain missing information and column details in everyday language, suggest supported questions, and show SQL on request.
+- **13.2.5** Run the full release regression for profiling, visitor isolation, expiry and deletion, read-only queries, and charts. Verify that large imports keep profiling within its counting limits and that summary reads reuse the profile.
+- **Verified locally** 152 backend tests, 50 Playwright tests, and the production build. Release remains pending approval.
