@@ -230,10 +230,19 @@ Select an imported CSV under **Active dataset**, then open **Query workspace**. 
 - **Show the first 10 rows.**
 - **Count the total rows.**
 - **Count records grouped by "column name".** Replace `column name` with a header from your CSV. For example, use **Count records grouped by "Department".**
+- **Show records where Status is Open.**
+- **Count records where Department is Sales.**
+- **List customers where City is Ahmedabad.**
+
+Exact-match filters use one CSV column and one value. The column name can vary in capitalization, while values match the original text exactly, including capitalization and leading zeros. Put a value in quotes to preserve spaces or punctuation, as in `Show records where City is "Washington, D.C."`. These filters run locally in either AI mode. Explicit filter requests that use comparisons, multiple conditions, or recognized follow-up instructions receive a rephrasing message.
+
+Results show the original column name, the searched value, and how many records matched. A filter with zero matches stays a successful answer and offers ways to adjust the search. If more than one column fits the question, choose the intended column to continue.
 
 The public demo uses these fixed templates for CSVs. Local Ollama can attempt other questions using the safe SQLite identifiers and original column labels. The prompt includes the question and schema without automatically including cell values. If the local model is unavailable or the encoded column labels exceed the 8,000-byte schema budget, supported questions use the same CSV templates. CSV columns are stored as text, and the results table preserves the original labels and values.
 
-`POST /api/query` accepts `{"question":"Count the total rows.","dataset_id":"<id>"}` with the visitor's dataset session cookie. Omit `dataset_id` to query the Sample Database. Missing, expired, deleted, and foreign dataset IDs return the same `404`. QueryPilot holds the resolved dataset for the whole request and restricts both SQL validation and SQLite access to its uploaded table. Queries return at most 100 rows. CSV results can be truncated sooner when row values and per-cell overhead reach a 1 MiB budget. A separate 1 MiB budget caps returned column label text. SQL and the returned rows are shown in Query Workspace.
+`POST /api/query` accepts `{"question":"Count the total rows.","dataset_id":"<id>"}` with the visitor's dataset session cookie. Omit `dataset_id` to query the Sample Database. Missing, expired, deleted, and foreign dataset IDs return the same `404`. An ambiguous filter returns `409` with `clarification.reason` set to `ambiguous_column` and the original names in `clarification.columns`. QueryPilot holds the resolved dataset for the whole request and restricts both SQL validation and SQLite access to its uploaded table. Queries return at most 100 rows. CSV results can be truncated sooner when row values and per-cell overhead reach a 1 MiB budget. A separate 1 MiB budget caps returned column label text. SQL and the returned rows are shown in Query Workspace. The SQL for an exact filter shows a `?` placeholder because the backend passes the literal separately to SQLite.
+
+To clarify an ambiguous filter through the API, resend the same question and dataset ID with `clarification_index` set to the zero-based position in `clarification.columns`. A successful exact-match response includes `applied_filter` with `column`, `value`, `intent`, and `match_count`. The match count stays accurate when the listing only shows the first matching rows.
 
 ### Chart an uploaded dataset's query results
 

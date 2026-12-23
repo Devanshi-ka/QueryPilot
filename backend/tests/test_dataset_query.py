@@ -16,7 +16,7 @@ from backend.app.dataset_registry import DATASET_SECONDS
 from backend.app.main import create_app
 from backend.app.ollama_service import OllamaService
 from backend.database.seed import initialize_database
-from backend.database.sql_execution import SQLExecutionError, execute_select
+from backend.database.sql_execution import MAX_CSV_RESULT_BYTES, SQLExecutionError, execute_select
 
 
 ORIGIN = "http://127.0.0.1:8000"
@@ -39,8 +39,8 @@ class DatasetQueryTests(unittest.TestCase):
         self.assertEqual(response.status_code, 201, response.text)
         return response.json()["id"]
 
-    def ask(self, dataset, question="Show all rows."):
-        response = self.client.post(QUERY, json={"dataset_id": dataset, "question": question})
+    def ask(self, dataset, question="Show all rows.", **options):
+        response = self.client.post(QUERY, json={"dataset_id": dataset, "question": question, **options})
         return response
 
     def model(self, handler):
@@ -129,6 +129,228 @@ class DatasetQueryTests(unittest.TestCase):
                 self.assertEqual(response.status_code, 200)
                 self.assertEqual(response.json()["rows"], rows)
         self.assertEqual(self.ask(owned, "Count records by Missing column.").status_code, 400)
+
+    def test_exact_filter_lists_matches_in_csv_order_with_case_sensitive_values(self):
+        owned = self.upload("Name,Status\nMira,Open\nSam,open\nJo,Open\n")
+        for value, rows in (
+            ("Open", [["Mira", "Open"], ["Jo", "Open"]]),
+            ("open", [["Sam", "open"]]),
+            ("OPEN", []),
+        ):
+            with self.subTest(value=value):
+                response = self.ask(owned, f"Show records where status is {value}.")
+                self.assertEqual(response.status_code, 200)
+                body = response.json()
+                self.assertEqual(body["status"], "success")
+                self.assertEqual(body["columns"], ["Name", "Status"])
+                self.assertEqual(body["rows"], rows)
+                self.assertEqual(body["row_count"], len(rows))
+                self.assertFalse(body["truncated"])
+                self.assertNotIn("clarification", body)
+                self.assertEqual(body["applied_filter"], {
+                    "column": "Status", "value": value, "intent": "list", "match_count": len(rows),
+                })
+
+    def test_filter_uses_original_header_and_binds_quoted_text_without_calling_model(self):
+        owned = self.upload("Ticket,Owner's team #!\n00123,  O'Neil  \n123,O'Neil\n")
+        entry = self.app.state.dataset_registry.files[owned]
+        handler = Mock(side_effect=AssertionError("A supported filter must stay local"))
+        self.model(handler)
+        with patch("backend.app.query_routes.execute_select", wraps=execute_select) as execute:
+            response = self.ask(owned, 'List records where "Owner\'s team #!" is "  O\'Neil  ".')
+        self.assertEqual(response.status_code, 200)
+        body = response.json()
+        self.assertEqual(body["columns"], ["Ticket", "Owner's team #!"])
+        self.assertEqual(body["rows"], [["00123", "  O'Neil  "]])
+        self.assertIn("WHERE col_2 = ?", body["sql"])
+        self.assertNotIn("O'Neil", body["sql"])
+        execute.assert_called_once_with(
+            entry.path, body["sql"], ("  O'Neil  ",),
+            allowed_tables=UPLOADED_TABLES, max_result_bytes=MAX_CSV_RESULT_BYTES,
+            count_if_truncated="SELECT COUNT(*) AS record_count FROM uploaded_data WHERE col_2 = ?",
+        )
+        handler.assert_not_called()
+        self.assertEqual(self.ask(owned, "Show records where Ticket is 00123").json()["rows"],
+                         [["00123", "  O'Neil  "]])
+
+    def test_counts_exact_matches_including_zero(self):
+        owned = self.upload("Display Name,Department\nMira,Sales\nSam,Support\nJo,Sales\n")
+        for value, count in (("Sales", 2), ("Marketing", 0)):
+            with self.subTest(value=value):
+                response = self.ask(owned, f"Count records where Department is {value}")
+                self.assertEqual(response.status_code, 200)
+                body = response.json()
+                self.assertEqual(body["columns"], ["record_count"])
+                self.assertEqual(body["rows"], [[count]])
+                self.assertEqual(body["row_count"], 1)
+                self.assertFalse(body["truncated"])
+                self.assertIn("WHERE col_2 = ?", body["sql"])
+                self.assertEqual(body["applied_filter"], {
+                    "column": "Department", "value": value, "intent": "count", "match_count": count,
+                })
+
+    def test_ambiguous_filter_returns_original_labels_without_execution(self):
+        owned = self.upload("Home City,Home_City\nAhmedabad,Surat\n")
+        handler = Mock(side_effect=AssertionError("Ambiguous filters must stay local"))
+        self.model(handler)
+        with patch("backend.app.query_routes.execute_select") as execute:
+            response = self.ask(owned, "Show records where home-city is Ahmedabad")
+        self.assertEqual(response.status_code, 409)
+        self.assertEqual(response.headers["cache-control"], "no-store")
+        body = response.json()
+        self.assertEqual(body["status"], "error")
+        self.assertIsNone(body["sql"])
+        self.assertEqual(body["rows"], [])
+        self.assertEqual(body["clarification"], {
+            "reason": "ambiguous_column", "columns": ["Home City", "Home_City"],
+        })
+        execute.assert_not_called()
+        handler.assert_not_called()
+        self.assertEqual(self.ask(owned, 'Show records where "Home City" is Ahmedabad').status_code, 200)
+
+    def test_clarification_reruns_the_original_question_with_the_selected_interpretation(self):
+        owned = self.upload("Status,Status is Current\nCurrent is Yes,No\nInactive,Yes\n")
+        question = "Show records where Status is Current is Yes."
+        ambiguous = self.ask(owned, question)
+        self.assertEqual(ambiguous.status_code, 409)
+        self.assertEqual(ambiguous.json()["clarification"]["columns"], ["Status", "Status is Current"])
+        for index, column, value, rows in (
+            (0, "Status", "Current is Yes", [["Current is Yes", "No"]]),
+            (1, "Status is Current", "Yes", [["Inactive", "Yes"]]),
+        ):
+            with self.subTest(index=index):
+                response = self.ask(owned, question, clarification_index=index)
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(response.json()["question"], question)
+                self.assertEqual(response.json()["applied_filter"], {
+                    "column": column, "value": value, "intent": "list", "match_count": 1,
+                })
+                self.assertEqual(response.json()["rows"], rows)
+
+    def test_invalid_or_foreign_clarification_never_executes(self):
+        owned = self.upload("Home City,Home_City\nAhmedabad,Surat\n")
+        question = "Show records where home-city is Ahmedabad"
+        guest = TestClient(self.app, base_url=ORIGIN)
+        with patch("backend.app.query_routes.execute_select") as execute:
+            invalid = self.ask(owned, question, clarification_index=8)
+            direct = self.ask(owned, "Show records where Home City is Ahmedabad", clarification_index=0)
+            sample = self.ask(None, "Calculate total sales.", clarification_index=0)
+            foreign = guest.post(QUERY, json={"dataset_id": owned, "question": question, "clarification_index": 0})
+            for response in (invalid, direct, sample):
+                self.assertEqual(response.status_code, 400)
+                self.assertIsNone(response.json()["sql"])
+            self.assertEqual(foreign.status_code, 404)
+            execute.assert_not_called()
+
+    def test_unsupported_filter_requests_stop_before_execution_or_ollama(self):
+        owned = self.upload("City,Age\nAhmedabad,40\n")
+        handler = Mock(side_effect=AssertionError("A rejected filter must stay local"))
+        self.model(handler)
+        questions = (
+            "Count records where Age is over 40",
+            "Show records where Age > 40",
+            "Count records with Age over 40",
+            "How many records have Age set to at least 40?",
+            "Show records where City is Ahmedabad and Age is 40",
+            "Show records where City is Ahmedabad; sort A to Z",
+            "Show records where City is Ahmedabad [limit 10]",
+            "Show records where Missing column is Ahmedabad",
+        )
+        with patch("backend.app.query_routes.execute_select") as execute:
+            for question in questions:
+                with self.subTest(question=question):
+                    response = self.ask(owned, question)
+                    self.assertEqual(response.status_code, 400)
+                    body = response.json()
+                    self.assertEqual(body["status"], "error")
+                    self.assertIsNone(body["sql"])
+                    self.assertEqual(body["rows"], [])
+            execute.assert_not_called()
+        handler.assert_not_called()
+
+    def test_if_and_where_comparisons_do_not_run_model_exact_matches(self):
+        owned = self.upload("Name,Age\nJo,40\nMira,41\n")
+        handler = Mock(side_effect=lambda request: self.reply(
+            "SELECT col_1 FROM uploaded_data WHERE col_2 = '40'"
+        ))
+        self.model(handler)
+        with patch("backend.app.query_routes.execute_select", wraps=execute_select) as execute:
+            for clause in ("if", "where"):
+                with self.subTest(clause=clause):
+                    response = self.ask(owned, f"Show records {clause} Age is over 40.")
+                    self.assertEqual(response.status_code, 400)
+                    body = response.json()
+                    self.assertEqual(body["status"], "error")
+                    self.assertIn("Try one exact match", body["error"])
+                    self.assertIsNone(body["sql"])
+                    self.assertEqual(body["rows"], [])
+        handler.assert_not_called()
+        execute.assert_not_called()
+
+    def test_ordinary_location_questions_reach_ollama(self):
+        owned = self.upload("Office,City\nWest,Ahmedabad\nEast,Surat\n")
+        for question in (
+            "Where are the offices located?",
+            "Could you tell me where the offices are located?",
+            "List the distinct office cities.",
+            "List the distinct office cities, if possible.",
+        ):
+            with self.subTest(question=question):
+                handler = Mock(side_effect=lambda request: self.reply(
+                    "SELECT DISTINCT col_2 FROM uploaded_data ORDER BY col_2"
+                ))
+                self.model(handler)
+                response = self.ask(owned, question)
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(response.headers["x-querypilot-engine"], "ollama")
+                self.assertEqual(response.json()["status"], "success")
+                self.assertEqual(response.json()["columns"], ["City"])
+                self.assertEqual(response.json()["rows"], [["Ahmedabad"], ["Surat"]])
+                handler.assert_called_once()
+
+    def test_filter_uses_only_the_authorized_dataset_and_keeps_sample_behavior(self):
+        first = self.upload("Name,City\nMira,Ahmedabad\n")
+        second = self.upload("Name,City\nJo,Ahmedabad\n")
+        question = "List customers where City is Ahmedabad"
+        self.assertEqual(self.ask(first, question).json()["rows"], [["Mira", "Ahmedabad"]])
+        self.assertEqual(self.ask(second, question).json()["rows"], [["Jo", "Ahmedabad"]])
+        guest = TestClient(self.app, base_url=ORIGIN)
+        with patch("backend.app.query_routes.resolve_filter") as resolve:
+            response = guest.post(QUERY, json={"dataset_id": first, "question": question})
+            self.assertEqual(response.status_code, 404)
+            self.assertEqual(response.json(), {"detail": "Dataset not found."})
+            self.assertEqual(self.client.post(QUERY, json={"question": question}).status_code, 400)
+            sample = self.client.post(QUERY, json={"question": "Calculate total sales."})
+            self.assertEqual(sample.json()["rows"], [[240147]])
+            resolve.assert_not_called()
+
+    def test_fixed_grouping_report_accepts_header_with_filter_wording(self):
+        owned = self.upload("Order where collected\nShop\nShop\n")
+        handler = Mock(side_effect=AssertionError("Use the fixed report for this trusted header"))
+        self.model(handler)
+        response = self.ask(owned, 'Count records grouped by "Order where collected".')
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["columns"], ["Order where collected", "record_count"])
+        self.assertEqual(response.json()["rows"], [["Shop", 2]])
+        handler.assert_not_called()
+
+    def test_filtered_results_use_existing_row_limit(self):
+        owned = self.upload("Status\n" + "Open\n" * 105 + "Closed\n")
+        response = self.ask(owned, "Show records where Status is Open")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["rows"], [["Open"]] * 100)
+        self.assertEqual(response.json()["row_count"], 100)
+        self.assertTrue(response.json()["truncated"])
+        self.assertEqual(response.json()["applied_filter"]["match_count"], 105)
+
+    def test_filtered_list_counts_matches_when_no_rows_fit_the_response(self):
+        owned = self.upload("Status,Notes\nOpen," + "x" * 200 + "\nOpen,short\n")
+        with patch("backend.app.query_routes.MAX_CSV_RESULT_BYTES", 100):
+            response = self.ask(owned, "Show records where Status is Open")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["rows"], [])
+        self.assertTrue(response.json()["truncated"])
+        self.assertEqual(response.json()["applied_filter"]["match_count"], 2)
 
     def test_ollama_uses_only_resolved_schema_and_supports_empty_results(self):
         owned = self.upload('"Office #"\nCSV_CELL_PRIVATE\n')

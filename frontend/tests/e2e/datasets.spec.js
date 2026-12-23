@@ -306,6 +306,7 @@ test('the query workspace sends the selected ID, shows CSV results, and omits th
   const results = page.getByRole('region', { name: 'Query result table' })
   await expect(results.getByRole('columnheader', { name: 'Employee 名' })).toBeVisible()
   await expect(results.getByRole('cell', { name: '00123' })).toBeVisible()
+  await expect(page.getByText(/Showing records where|Counted records where/)).toHaveCount(0)
 
   await activeDataset(page).selectOption('')
   await expect(results).toHaveCount(0)
@@ -315,6 +316,112 @@ test('the query workspace sends the selected ID, shows CSV results, and omits th
   await ask(page, 'Calculate total sales.')
   expect((await sampleRequest).postDataJSON()).toEqual({ question: 'Calculate total sales.' })
   await expect(results.getByRole('cell', { name: '₹2,40,147' })).toBeVisible()
+  await expect(page.getByText(/Showing records where|Counted records where/)).toHaveCount(0)
+})
+
+test('exact-match listing and count show the applied filter and the number of matches', async ({ page, baseURL }) => {
+  const dataset = await seed(page, baseURL, 'tickets.csv', 'Ticket ID,Ticket Status\n00123,Open\n00124,open\n00125,Open\n')
+  await page.goto('/#query')
+  await activeDataset(page).selectOption(dataset.id)
+  const results = page.getByRole('region', { name: 'Results', exact: true })
+  await ask(page, 'Show records where ticket-status is Open.')
+  await expect(results.getByText('Showing records where Ticket Status is “Open”.')).toBeVisible()
+  await expect(results.getByText('2 records found')).toBeVisible()
+  await expect(results.getByRole('cell', { name: '00123' })).toBeVisible()
+  await expect(results.getByRole('cell', { name: '00124' })).toHaveCount(0)
+
+  await ask(page, 'Count records where Ticket Status is Open.')
+  await expect(results.getByText('Counted records where Ticket Status is “Open”.')).toBeVisible()
+  await expect(results.getByText('2 records found')).toBeVisible()
+  await expect(results.getByRole('cell', { name: '2', exact: true })).toBeVisible()
+})
+
+test('zero exact matches show a helpful empty state and preserve the count result', async ({ page, baseURL }) => {
+  const dataset = await seed(page, baseURL, 'tickets.csv', 'Status\nOpen\n')
+  await page.goto('/#query')
+  await activeDataset(page).selectOption(dataset.id)
+  const results = page.getByRole('region', { name: 'Results', exact: true })
+  const empty = results.getByText('No records found where Status is “Closed”. Check the spelling or try another value.')
+  await ask(page, 'Show records where Status is Closed.')
+  await expect(results.getByText('Showing records where Status is “Closed”.')).toBeVisible()
+  await expect(empty).toBeVisible()
+  await expect(results.getByRole('table')).toHaveCount(0)
+  await expect(page.getByRole('alert')).toHaveCount(0)
+
+  await ask(page, 'Count records where Status is Closed.')
+  await expect(results.getByText('Counted records where Status is “Closed”.')).toBeVisible()
+  await expect(empty).toBeVisible()
+  await expect(results.getByText('0 records found')).toBeVisible()
+  await expect(results.getByRole('cell', { name: '0', exact: true })).toBeVisible()
+  await expect(page.getByRole('alert')).toHaveCount(0)
+})
+
+test('column clarification waits for a choice and resubmits the original question', async ({ page, baseURL }) => {
+  const dataset = await seed(page, baseURL, 'cities.csv', 'Name,Home City,Home_City\nFirst,Ahmedabad.,Surat\nSecond,Surat,Ahmedabad.\n')
+  const question = 'Show records where home-city is "Ahmedabad."'
+  const requests = []
+  page.on('request', (request) => {
+    if (request.url() === query && request.method() === 'POST') requests.push(request.postDataJSON())
+  })
+  await page.goto('/#query')
+  await activeDataset(page).selectOption(dataset.id)
+  await ask(page, question)
+
+  const choices = page.getByRole('region', { name: 'Which column did you mean?' })
+  await expect(choices.getByText('More than one column matches your question.', { exact: false })).toBeVisible()
+  await expect(choices.getByRole('button', { name: 'Home City', exact: true })).toBeFocused()
+  await expect(page.getByRole('table')).toHaveCount(0)
+  expect(requests).toEqual([{ question, dataset_id: dataset.id }])
+
+  await choices.getByRole('button', { name: 'Home_City', exact: true }).click()
+  await expect(page.getByText('Showing records where Home_City is “Ahmedabad.”')).toBeVisible()
+  await expect(page.getByRole('cell', { name: 'Second' })).toBeVisible()
+  await expect(page.getByRole('cell', { name: 'First' })).toHaveCount(0)
+  await expect(choices).toHaveCount(0)
+  expect(requests).toEqual([
+    { question, dataset_id: dataset.id },
+    { question, dataset_id: dataset.id, clarification_index: 1 },
+  ])
+})
+
+test('editing the question clears old clarification choices', async ({ page, baseURL }) => {
+  const dataset = await seed(page, baseURL, 'cities.csv', 'Home City,Home_City\nAhmedabad,Surat\n')
+  await page.goto('/#query')
+  await activeDataset(page).selectOption(dataset.id)
+  await ask(page, 'Show records where home-city is Ahmedabad.')
+  const choices = page.getByRole('region', { name: 'Which column did you mean?' })
+  await expect(choices).toBeVisible()
+  const later = 'Count records where Home City is Ahmedabad.'
+  await page.getByLabel('Your question').fill(later)
+  await expect(choices).toHaveCount(0)
+  const request = page.waitForRequest(query)
+  await page.getByRole('button', { name: 'Get answer' }).click()
+  expect((await request).postDataJSON()).toEqual({ question: later, dataset_id: dataset.id })
+  await expect(page.getByText('Counted records where Home City is “Ahmedabad”.')).toBeVisible()
+})
+
+test('a failed clarification shows feedback and lets the user retry their choice', async ({ page, baseURL }) => {
+  const dataset = await seed(page, baseURL, 'cities.csv', 'Home City,Home_City\nAhmedabad,Surat\n')
+  let failed = false
+  await page.route(query, async (route) => {
+    if (!failed && route.request().method() === 'POST'
+      && route.request().postDataJSON().clarification_index !== undefined) {
+      failed = true
+      await route.abort()
+    } else {
+      await route.continue()
+    }
+  })
+  await page.goto('/#query')
+  await activeDataset(page).selectOption(dataset.id)
+  await ask(page, 'Show records where home-city is Ahmedabad.')
+  const choice = page.getByRole('button', { name: 'Home City', exact: true })
+  await choice.click()
+  await expect(page.getByRole('alert')).toContainText('Could not reach the backend')
+  await expect(choice).toBeEnabled()
+  await choice.click()
+  await expect(page.getByRole('cell', { name: 'Ahmedabad' })).toBeVisible()
+  await expect(page.getByRole('alert')).toHaveCount(0)
 })
 
 test('switching datasets during a query prevents delayed SQL and rows from appearing', async ({ page, baseURL }) => {

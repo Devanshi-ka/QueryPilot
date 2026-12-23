@@ -1,6 +1,6 @@
 import { ArrowUpRight, ChevronDown, Code2, Play, Table2, Terminal } from 'lucide-react'
 import { lazy, Suspense, useEffect, useRef, useState } from 'react'
-import { getErrorMessage, isUnavailableDataset, runQuestion } from '../api.js'
+import { getColumnChoices, getErrorMessage, isUnavailableDataset, runQuestion } from '../api.js'
 import DataTable from './DataTable.jsx'
 import { ErrorNotice, LoadingMessage } from './Feedback.jsx'
 
@@ -55,13 +55,22 @@ function ExampleList({ questions, onChoose, disabled }) {
   )
 }
 
+function FilterCondition({ filter }) {
+  const period = /[.!?]$/.test(filter.value) ? '' : '.'
+  return (
+    <>where <strong className="whitespace-pre-wrap break-words">{filter.column}</strong> is <strong className="whitespace-pre-wrap break-words">“{filter.value}”</strong>{period}</>
+  )
+}
+
 export default function QueryWorkspace({ dataset, onUnavailable }) {
   const [question, setQuestion] = useState('')
   const [result, setResult] = useState(null)
   const [error, setError] = useState('')
+  const [clarification, setClarification] = useState(null)
   const [loading, setLoading] = useState(false)
   const request = useRef(null)
   const input = useRef(null)
+  const firstChoice = useRef(null)
   const examples = dataset ? datasetExamples(dataset) : primaryExamples
   const uploadedColumns = Array.isArray(dataset?.columns) ? dataset.columns : []
   const resultColumns = dataset && result ? result.columns.map((name, index) => {
@@ -70,35 +79,50 @@ export default function QueryWorkspace({ dataset, onUnavailable }) {
     if (name === 'record_count') return 'Records'
     return /\b(?:col_[0-9]+|uploaded_data)\b/i.test(name) ? `Result ${index + 1}` : name
   }) : result?.columns
+  const appliedFilter = dataset ? result?.applied_filter : undefined
+  const matches = appliedFilter?.match_count ?? result?.row_count
 
   useEffect(() => () => request.current?.abort(), [])
+  useEffect(() => {
+    if (clarification) firstChoice.current?.focus()
+  }, [clarification])
+
+  function changeQuestion(value) {
+    setQuestion(value)
+    setError('')
+    setClarification(null)
+  }
 
   function chooseQuestion(example) {
-    setQuestion(example)
-    setError('')
+    changeQuestion(example)
     input.current.focus()
   }
 
-  async function generateQuery(event) {
-    event.preventDefault()
-    if (!question.trim() || request.current) return
+  async function generateQuery(submittedQuestion, clarificationIndex) {
+    if (!submittedQuestion.trim() || request.current) return
 
     const controller = new AbortController()
     request.current = controller
+    const previousChoices = clarificationIndex !== undefined ? clarification : null
     setError('')
+    setClarification(null)
     setResult(null)
     setLoading(true)
     try {
-      const engine = dataset && examples.includes(question.trim()) ? 'mock' : undefined
-      const data = await runQuestion(question, controller.signal, engine, dataset?.id)
+      const engine = dataset && examples.includes(submittedQuestion.trim()) ? 'mock' : undefined
+      const data = await runQuestion(submittedQuestion, controller.signal, engine, dataset?.id, clarificationIndex)
       if (!controller.signal.aborted) setResult(data)
     } catch (failure) {
       if (controller.signal.aborted) return
-      if (dataset && isUnavailableDataset(failure)) {
+      const columns = dataset ? getColumnChoices(failure) : null
+      if (columns) {
+        setClarification({ question: submittedQuestion, columns })
+      } else if (dataset && isUnavailableDataset(failure)) {
         setError('This dataset expired or is unavailable. Select another dataset or import the CSV again.')
         onUnavailable()
       } else {
         setError(getErrorMessage(failure, dataset?.id))
+        if (previousChoices) setClarification(previousChoices)
       }
     } finally {
       request.current = null
@@ -118,14 +142,17 @@ export default function QueryWorkspace({ dataset, onUnavailable }) {
             Using <strong>{dataset?.filename ?? 'Sample Database'}</strong>
           </p>
 
-          <form className="mt-4" onSubmit={generateQuery}>
+          <form className="mt-4" onSubmit={(event) => {
+            event.preventDefault()
+            generateQuery(question)
+          }}>
             <label htmlFor="question" className="mb-2 block text-sm font-semibold text-ink">Your question</label>
             <textarea
               id="question"
               ref={input}
               className="question-input"
               value={question}
-              onChange={(event) => setQuestion(event.target.value)}
+              onChange={(event) => changeQuestion(event.target.value)}
               placeholder={dataset ? 'e.g. How many records are there?' : 'e.g. Show monthly sales.'}
               required
               maxLength={500}
@@ -141,6 +168,26 @@ export default function QueryWorkspace({ dataset, onUnavailable }) {
             </div>
           </form>
           {error && <div className="mt-4"><ErrorNotice message={error} /></div>}
+          {clarification && (
+            <section aria-labelledby="clarification-title" className="mt-4 rounded-xl border border-edge bg-canvas p-4">
+              <h3 id="clarification-title" className="text-sm font-semibold text-ink">Which column did you mean?</h3>
+              <p className="mt-1 text-sm text-muted">More than one column matches your question. Choose one to continue.</p>
+              <ul className="mt-3 flex flex-wrap gap-2">
+                {clarification.columns.map((column, index) => (
+                  <li key={column} className="min-w-0 max-w-full">
+                    <button
+                      type="button"
+                      ref={index === 0 ? firstChoice : undefined}
+                      className="max-w-full cursor-pointer whitespace-pre-wrap break-words rounded-lg border border-edge bg-white px-3 py-2 text-left text-sm font-semibold text-accent hover:bg-canvas"
+                      onClick={() => generateQuery(clarification.question, index)}
+                    >
+                      {column}
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
         </section>
 
         <section aria-labelledby="examples-title" className="card p-5 sm:p-6">
@@ -171,14 +218,23 @@ export default function QueryWorkspace({ dataset, onUnavailable }) {
           </div>
           {result && (
             <span role="status" className="rounded-full bg-canvas px-3 py-1 text-xs font-semibold text-muted">
-              {result.row_count} {result.row_count === 1 ? 'record' : 'records'} found
+              {matches} {matches === 1 ? 'record' : 'records'} found
             </span>
           )}
         </div>
+        {appliedFilter && (
+          <p className="border-t border-edge px-5 py-3 text-sm text-ink">
+            {appliedFilter.intent === 'count' ? 'Counted records' : 'Showing records'} <FilterCondition filter={appliedFilter} />
+          </p>
+        )}
         {result?.row_count > 0 && (
           <DataTable columns={resultColumns} rows={result.rows} label="Query result table" raw={Boolean(dataset)} />
         )}
-        {!result?.row_count && !result?.truncated && (
+        {appliedFilter?.match_count === 0 ? (
+          <p className="border-t border-edge px-5 py-5 text-sm text-muted">
+            No records found <FilterCondition filter={appliedFilter} /> Check the spelling or try another value.
+          </p>
+        ) : !result?.row_count && !result?.truncated && (
           <p className="border-t border-edge px-5 py-5 text-sm text-muted">
             {result ? 'No records matched your question.' : 'Ask a question to see the results here.'}
           </p>

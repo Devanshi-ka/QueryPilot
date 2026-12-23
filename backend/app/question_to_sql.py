@@ -3,6 +3,7 @@
 import re
 
 from .dataset_import import DatasetColumn, UPLOADED_TABLE
+from .filter_intent import FilterIntent
 
 
 SQL_TEMPLATES = {
@@ -78,6 +79,14 @@ def generate_sql(question: str) -> str | None:
     normalized = re.sub(r"^(?:please |(?:can|could|would) you )+", "", normalized)
     normalized = re.sub(r"^show me ", "show ", normalized)
     return SQL_BY_QUESTION.get(normalized)
+
+
+def generate_csv_filter_sql(intent: FilterIntent, column: DatasetColumn) -> str:
+    """Use a column from imported metadata and leave a placeholder for the value."""
+    where = f"FROM {UPLOADED_TABLE} WHERE {column.sql_name} = ?"
+    if intent == "count":
+        return f"SELECT COUNT(*) AS record_count {where}"
+    return f"SELECT * {where} ORDER BY rowid"
 
 
 def generate_csv_sql(question: str, columns: tuple[DatasetColumn, ...]) -> str | None:

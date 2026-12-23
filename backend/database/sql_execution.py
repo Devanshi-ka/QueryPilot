@@ -28,6 +28,7 @@ class QueryResult:
     columns: list[str]
     rows: list[tuple[SQLValue, ...]]
     truncated: bool
+    total_matches: int | None = None
 
 
 class SQLExecutionError(RuntimeError):
@@ -48,9 +49,14 @@ def _authorize_select(action, name, argument, database, _context, *, allowed_tab
 def execute_select(
     db_path: Path, sql: str, parameters: tuple[SQLValue, ...] = (),
     *, allowed_tables: frozenset[str] = SAMPLE_TABLES, max_result_bytes: int | None = None,
+    count_if_truncated: str | None = None,
 ) -> QueryResult:
     """Validate before opening SQLite. Only return the first 100 rows."""
     validated_sql = validate_select(sql, allowed_tables=allowed_tables)
+    count_sql = (
+        validate_select(count_if_truncated, allowed_tables=allowed_tables)
+        if count_if_truncated is not None else None
+    )
 
     try:
         with closing(connect_db(db_path, read_only=True)) as connection:
@@ -67,7 +73,14 @@ def execute_select(
             columns = [column[0] for column in cursor.description]
             if max_result_bytes is not None:
                 rows, truncated = _read_bounded_rows(cursor, max_result_bytes)
-                return QueryResult(validated_sql, columns, rows, truncated)
+                cursor.close()
+                total_matches = None
+                if truncated and count_sql is not None:
+                    # Use the same read-only connection, parameters, and original deadline.
+                    if monotonic() >= deadline:
+                        raise SQLExecutionError("The database could not complete the query.")
+                    total_matches = connection.execute(count_sql, parameters).fetchone()[0]
+                return QueryResult(validated_sql, columns, rows, truncated, total_matches)
             rows = cursor.fetchmany(MAX_RESULT_ROWS + 1)
     except sqlite3.Error as error:
         raise SQLExecutionError("The database could not complete the query.") from error

@@ -114,9 +114,10 @@ export function getUploadError(error) {
   return 'The backend could not validate the CSV. Please try again.'
 }
 
-export async function runQuestion(question, signal, engine, datasetId) {
+export async function runQuestion(question, signal, engine, datasetId, clarificationIndex) {
   const client = datasetId ? datasetsApi : api
   const body = datasetId ? { question, dataset_id: datasetId } : { question }
+  if (clarificationIndex !== undefined) body.clarification_index = clarificationIndex
   const response = await client.post('/query', body, {
     signal,
     params: { engine },
@@ -131,7 +132,25 @@ export async function runQuestion(question, signal, engine, datasetId) {
       && row.every((value) => value === null || typeof value === 'string' || Number.isFinite(value)))) {
     throw new Error('Invalid query response.')
   }
+  const filter = data.applied_filter
+  if (filter !== undefined && (
+    typeof filter?.column !== 'string' || typeof filter.value !== 'string'
+    || !['list', 'count'].includes(filter.intent)
+    || !Number.isSafeInteger(filter.match_count) || filter.match_count < 0
+  )) {
+    throw new Error('Invalid filter summary.')
+  }
   return { ...data, engine: response.headers['x-querypilot-engine'] }
+}
+
+export function getColumnChoices(error) {
+  if (!axios.isAxiosError(error) || error.response?.status !== 409) return null
+  const clarification = error.response.data?.clarification
+  const columns = clarification?.columns
+  if (clarification?.reason !== 'ambiguous_column' || !Array.isArray(columns)
+    || columns.length < 2 || !columns.every((name) => typeof name === 'string' && name.trim())
+    || new Set(columns).size !== columns.length) return null
+  return columns
 }
 
 export function isUnavailableDataset(error) {
