@@ -1,7 +1,9 @@
 import { expect, test } from '@playwright/test'
+import { readFile } from 'node:fs/promises'
 
 const api = 'http://127.0.0.1:58108/api/datasets'
 const query = 'http://127.0.0.1:58108/api/query'
+const exportQuery = `${query}/export`
 const activeDataset = (page) => page.getByRole('combobox', { name: 'Active dataset' })
 const sampleStats = (page) => page.getByRole('region', { name: 'Dashboard statistics' })
 const summary = (page) => page.getByRole('region', { name: 'Dataset overview' })
@@ -371,6 +373,7 @@ test('column clarification waits for a choice and resubmits the original questio
   await expect(choices.getByText('More than one column matches your question.', { exact: false })).toBeVisible()
   await expect(choices.getByRole('button', { name: 'Home City', exact: true })).toBeFocused()
   await expect(page.getByRole('table')).toHaveCount(0)
+  await expect(page.getByRole('button', { name: 'Download CSV' })).toBeDisabled()
   expect(requests).toEqual([{ question, dataset_id: dataset.id }])
 
   await choices.getByRole('button', { name: 'Home_City', exact: true }).click()
@@ -378,10 +381,85 @@ test('column clarification waits for a choice and resubmits the original questio
   await expect(page.getByRole('cell', { name: 'Second' })).toBeVisible()
   await expect(page.getByRole('cell', { name: 'First' })).toHaveCount(0)
   await expect(choices).toHaveCount(0)
+  await expect(page.getByRole('button', { name: 'Download CSV' })).toBeEnabled()
   expect(requests).toEqual([
     { question, dataset_id: dataset.id },
     { question, dataset_id: dataset.id, clarification_index: 1 },
   ])
+})
+
+test('CSV download includes all matching uploaded records and editing invalidates the result', async ({ page, baseURL }) => {
+  const dataset = await seed(page, baseURL, 'tickets.csv', `Ticket ID,Status\n${'00123,Open\n'.repeat(105)}`)
+  await page.goto('/#query')
+  await activeDataset(page).selectOption(dataset.id)
+  await ask(page, 'Show records where Status is Open.')
+  await expect(page.getByText('Showing the first 100 records.')).toBeVisible()
+  const button = page.getByRole('button', { name: 'Download CSV' })
+  const pending = page.waitForEvent('download')
+  await button.click()
+  const file = await pending
+  expect(file.suggestedFilename()).toBe('querypilot-results.csv')
+  expect(await readFile(await file.path(), 'utf8')).toBe(
+    `"Ticket ID","Status"\r\n${'"00123","Open"\r\n'.repeat(105)}`,
+  )
+  await page.getByLabel('Your question').fill('Count records where Status is Open.')
+  await expect(button).toBeDisabled()
+  await page.getByLabel('Your question').fill('Show records where Status is Open.')
+  await expect(button).toBeDisabled()
+})
+
+test('switching datasets cancels a delayed CSV download', async ({ page, baseURL }) => {
+  const old = await seed(page, baseURL, 'old.csv', 'Name\nAda\n')
+  const current = await seed(page, baseURL, 'current.csv', 'Name\nSam\n')
+  const downloads = []
+  page.on('download', (file) => downloads.push(file))
+  let release
+  let completed
+  const pending = new Promise((resolve) => { release = resolve })
+  const finished = new Promise((resolve) => { completed = resolve })
+  await page.route(exportQuery, async (route) => {
+    try {
+      const response = await route.fetch()
+      await pending
+      await route.fulfill({ response })
+    } catch (error) {
+      if (!/canceled|closed|target/i.test(error.message)) throw error
+    } finally {
+      completed()
+    }
+  }, { times: 1 })
+  await page.goto('/#query')
+  await activeDataset(page).selectOption(old.id)
+  await ask(page, 'Show all rows.')
+  try {
+    await page.getByRole('button', { name: 'Download CSV' }).click()
+    await expect(page.getByRole('button', { name: 'Downloading CSV…' })).toBeDisabled()
+    await activeDataset(page).selectOption(current.id)
+    await expect(page.getByRole('button', { name: 'Download CSV' })).toBeDisabled()
+  } finally {
+    release()
+  }
+  await finished
+  await ask(page, 'Show all rows.')
+  await expect(page.getByRole('cell', { name: 'Sam' })).toBeVisible()
+  expect(downloads).toHaveLength(0)
+})
+
+test('a failed CSV export explains the limit and keeps the query result', async ({ page, baseURL }) => {
+  const dataset = await seed(page, baseURL, 'tickets.csv', 'Status\nOpen\n')
+  await page.route(exportQuery, (route) => route.fulfill({
+    status: 413,
+    json: { detail: 'This export exceeds 5 MiB. Ask for fewer records or columns.' },
+    headers: { 'access-control-allow-origin': baseURL, 'access-control-allow-credentials': 'true' },
+  }))
+  await page.goto('/#query')
+  await activeDataset(page).selectOption(dataset.id)
+  await ask(page, 'Show all rows.')
+  const download = page.getByRole('button', { name: 'Download CSV' })
+  await download.click()
+  await expect(page.getByRole('alert')).toContainText('This export exceeds 5 MiB.')
+  await expect(page.getByRole('cell', { name: 'Open' })).toBeVisible()
+  await expect(download).toBeEnabled()
 })
 
 test('editing the question clears old clarification choices', async ({ page, baseURL }) => {

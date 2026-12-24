@@ -20,8 +20,9 @@ from .dataset_registry import DatasetError, DatasetRegistry
 from .dataset_routes import CACHE_HEADERS, router as dataset_router
 from .dataset_sessions import DatasetSessions
 from .ollama_service import OllamaService
+from .query_exports import ExportRegistry
 from .query_limits import PublicQueryLimits
-from .query_routes import ask_question, router as query_router
+from .query_routes import ask_question, download_query, router as query_router
 from .routes import router
 from .upload_routes import router as upload_router
 
@@ -38,6 +39,7 @@ async def dataset_lifespan(app: FastAPI):
         while True:
             await sleep(60)
             registry.cleanup()
+            app.state.query_exports.cleanup()
 
     cleanup = create_task(expire_datasets())
     try:
@@ -62,6 +64,7 @@ def create_app(
     app.state.database_path = db_path
     app.state.ollama = ollama
     app.state.dataset_registry = DatasetRegistry(dataset_temp_parent)
+    app.state.query_exports = ExportRegistry()
     local_origins = (*FRONTEND_ORIGINS, "http://localhost:8000", "http://127.0.0.1:8000")
     app.state.dataset_sessions = DatasetSessions(
         (PUBLIC_DATASET_ORIGIN,) if public_demo else local_origins, secure=public_demo,
@@ -91,9 +94,9 @@ def create_app(
 
     @app.exception_handler(RequestValidationError)
     async def validation_error(request: Request, error: RequestValidationError) -> JSONResponse:
-        if request.scope.get("endpoint") is ask_question:
+        if request.scope.get("endpoint") in (ask_question, download_query):
             # Echoing the raw input can expose question text and fail to serialize invalid Unicode or numbers.
-            known_fields = {"body", "query", "question", "dataset_id", "engine"}
+            known_fields = {"body", "query", "question", "dataset_id", "engine", "clarification_index", "export_id"}
             details = [
                 {
                     "type": issue["type"],

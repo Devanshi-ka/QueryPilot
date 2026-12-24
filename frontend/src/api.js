@@ -115,10 +115,9 @@ export function getUploadError(error) {
 }
 
 export async function runQuestion(question, signal, engine, datasetId, clarificationIndex) {
-  const client = datasetId ? datasetsApi : api
   const body = datasetId ? { question, dataset_id: datasetId } : { question }
   if (clarificationIndex !== undefined) body.clarification_index = clarificationIndex
-  const response = await client.post('/query', body, {
+  const response = await datasetsApi.post('/query', body, {
     signal,
     params: { engine },
     timeout: engine === 'mock' ? 10_000 : 75_000,
@@ -141,6 +140,32 @@ export async function runQuestion(question, signal, engine, datasetId, clarifica
     throw new Error('Invalid filter summary.')
   }
   return { ...data, engine: response.headers['x-querypilot-engine'] }
+}
+
+export async function downloadQueryCsv(exportId, datasetId, signal) {
+  const body = datasetId ? { export_id: exportId, dataset_id: datasetId } : { export_id: exportId }
+  const response = await datasetsApi.post('/query/export', body, { signal, responseType: 'blob' })
+  if (!response.headers['content-type']?.startsWith('text/csv')) {
+    throw new Error('Invalid CSV response.')
+  }
+  return response.data
+}
+
+export async function getExportError(error) {
+  if (axios.isAxiosError(error)) {
+    if (error.code === 'ECONNABORTED') return 'The download timed out. Try again.'
+    if (!error.response) return 'Could not reach QueryPilot. Check your connection and try again.'
+    if (error.response.status === 404) return 'This export is no longer available. Run the question again.'
+    if ([408, 413, 429, 503].includes(error.response.status)) {
+      try {
+        const { detail } = JSON.parse(await error.response.data.text())
+        if (typeof detail === 'string' && detail) return detail
+      } catch {
+        // Use the generic message for an unreadable response.
+      }
+    }
+  }
+  return 'Could not download the CSV. Please try again.'
 }
 
 export function getColumnChoices(error) {

@@ -1,6 +1,8 @@
-import { ArrowUpRight, ChevronDown, Code2, Play, Table2, Terminal } from 'lucide-react'
-import { lazy, Suspense, useEffect, useRef, useState } from 'react'
-import { getColumnChoices, getErrorMessage, isUnavailableDataset, runQuestion } from '../api.js'
+import { ArrowUpRight, ChevronDown, Code2, Download, Play, Table2, Terminal } from 'lucide-react'
+import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import {
+  downloadQueryCsv, getColumnChoices, getErrorMessage, getExportError, isUnavailableDataset, runQuestion,
+} from '../api.js'
 import DataTable from './DataTable.jsx'
 import { ErrorNotice, LoadingMessage } from './Feedback.jsx'
 
@@ -68,7 +70,10 @@ export default function QueryWorkspace({ dataset, onUnavailable }) {
   const [error, setError] = useState('')
   const [clarification, setClarification] = useState(null)
   const [loading, setLoading] = useState(false)
+  const [downloading, setDownloading] = useState(false)
+  const [exportError, setExportError] = useState('')
   const request = useRef(null)
+  const download = useRef(null)
   const input = useRef(null)
   const firstChoice = useRef(null)
   const examples = dataset ? datasetExamples(dataset) : primaryExamples
@@ -81,16 +86,56 @@ export default function QueryWorkspace({ dataset, onUnavailable }) {
   }) : result?.columns
   const appliedFilter = dataset ? result?.applied_filter : undefined
   const matches = appliedFilter?.match_count ?? result?.row_count
+  const exportId = result?.export_id
+  const canDownload = typeof exportId === 'string' && /^[0-9a-f]{32}$/.test(exportId)
 
   useEffect(() => () => request.current?.abort(), [])
+  useLayoutEffect(() => () => download.current?.abort(), [])
   useEffect(() => {
     if (clarification) firstChoice.current?.focus()
   }, [clarification])
 
   function changeQuestion(value) {
+    cancelDownload()
+    setResult((current) => current?.export_id ? { ...current, export_id: undefined } : current)
     setQuestion(value)
     setError('')
     setClarification(null)
+  }
+
+  function cancelDownload() {
+    download.current?.abort()
+    download.current = null
+    setDownloading(false)
+    setExportError('')
+  }
+
+  async function saveCsv() {
+    if (!canDownload || request.current || download.current) return
+    const controller = new AbortController()
+    download.current = controller
+    setExportError('')
+    setDownloading(true)
+    try {
+      const csv = await downloadQueryCsv(exportId, dataset?.id, controller.signal)
+      // Editing, a new query, or unmounting this dataset cancels the controller.
+      if (controller.signal.aborted || download.current !== controller) return
+      const url = URL.createObjectURL(csv)
+      const link = document.createElement('a')
+      link.href = url
+      link.download = 'querypilot-results.csv'
+      link.click()
+      setTimeout(() => URL.revokeObjectURL(url), 0)
+    } catch (failure) {
+      if (controller.signal.aborted) return
+      const message = await getExportError(failure)
+      if (download.current === controller) setExportError(message)
+    } finally {
+      if (download.current === controller && !controller.signal.aborted) {
+        download.current = null
+        setDownloading(false)
+      }
+    }
   }
 
   function chooseQuestion(example) {
@@ -102,6 +147,7 @@ export default function QueryWorkspace({ dataset, onUnavailable }) {
     if (!submittedQuestion.trim() || request.current) return
 
     const controller = new AbortController()
+    cancelDownload()
     request.current = controller
     const previousChoices = clarificationIndex !== undefined ? clarification : null
     setError('')
@@ -216,12 +262,24 @@ export default function QueryWorkspace({ dataset, onUnavailable }) {
             <Table2 size={19} className="text-accent" aria-hidden="true" />
             <h2 id="results-title" className="section-title">Results</h2>
           </div>
-          {result && (
-            <span role="status" className="rounded-full bg-canvas px-3 py-1 text-xs font-semibold text-muted">
-              {matches} {matches === 1 ? 'record' : 'records'} found
-            </span>
-          )}
+          <div className="flex flex-wrap items-center gap-2">
+            {result && (
+              <span role="status" className="rounded-full bg-canvas px-3 py-1 text-xs font-semibold text-muted">
+                {matches} {matches === 1 ? 'record' : 'records'} found
+              </span>
+            )}
+            <button
+              type="button"
+              className="secondary-button"
+              disabled={!canDownload || loading || downloading}
+              onClick={saveCsv}
+            >
+              <Download size={16} aria-hidden="true" />
+              {downloading ? 'Downloading CSV…' : 'Download CSV'}
+            </button>
+          </div>
         </div>
+        {exportError && <div className="px-5 pb-4"><ErrorNotice message={exportError} /></div>}
         {appliedFilter && (
           <p className="border-t border-edge px-5 py-3 text-sm text-ink">
             {appliedFilter.intent === 'count' ? 'Counted records' : 'Showing records'} <FilterCondition filter={appliedFilter} />

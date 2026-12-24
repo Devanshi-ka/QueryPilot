@@ -244,6 +244,16 @@ The public demo uses these fixed templates for CSVs. Local Ollama can attempt ot
 
 To clarify an ambiguous filter through the API, resend the same question and dataset ID with `clarification_index` set to the zero-based position in `clarification.columns`. A successful exact-match response includes `applied_filter` with `column`, `value`, `intent`, and `match_count`. The match count stays accurate when the listing only shows the first matching rows.
 
+### Download query results as CSV
+
+Choose **Download CSV** after a successful question about the Sample Database or an uploaded dataset. The file contains the complete result of the query, including rows beyond the 100-row preview. A question that asks for a fixed number of rows still exports that number. A listing with no matches exports the column headers. A count with no matches exports a row containing `0`.
+
+Downloads use the original result headers and raw values. The file stores leading zeros as text, but a spreadsheet can remove them on open. Import those columns as text to keep the zeros. Empty strings and missing values both export as blank fields. Formula-like text in a column name or cell is prefixed with `Text: ` to protect spreadsheets.
+
+Editing the question or switching datasets disables the previous download. Downloads expire after five minutes and may expire sooner after a restart, session loss, or older entries being evicted. If an export exceeds 10,000 rows, 5 MiB, or the two-second deadline, ask for a smaller result. QueryPilot returns an error without writing a partial download.
+
+For API clients, retain the visitor cookie when calling `POST /api/query`. Send the returned `export_id` to `POST /api/query/export` with the same `dataset_id` for an upload. Omit `dataset_id` for the Sample Database. The server runs the saved, validated query again using its original parameters and returns `querypilot-results.csv`. The public demo shares one query quota across questions and downloads.
+
 ### Chart an uploaded dataset's query results
 
 Below the results table, **Chart preview** uses the returned rows from the current CSV query. For a result with one clear label and one numeric measure, it selects the axes automatically. A line chart needs at least two plotted points whose X values are all distinct ISO dates or timestamps. Bars work for other categories. For ambiguous results, pick an **X-axis**, **Y-axis**, and chart type. Duplicate result headers show their column positions in the axis controls.
@@ -318,6 +328,7 @@ Public CSV imports and deletions expect the trusted HTTPS origin `https://queryp
 | `GET /api/dashboard/charts/{chart}` | Columns and rows for one of the three fixed dashboard reports |
 | `GET /api/database/info` | The database engine and the QueryPilot table names found in SQLite |
 | `POST /api/query` | Turns a supported question into SQL and returns its results |
+| `POST /api/query/export` | Downloads the complete result of a saved query within the CSV export limits |
 | `POST /api/uploads/csv/validate` | Validates one CSV and returns metadata, column counts, and up to ten rows |
 
 List responses include `items`, `limit`, and `offset`. The default page has up to 20 records. Set `limit` from 1 to 100 and use `offset` to skip rows. For example, view the [second page of five customers](http://127.0.0.1:8000/api/customers?limit=5&offset=5). Invalid pagination returns HTTP 422. If SQLite cannot open or read the database, the affected endpoint returns HTTP 503 with a short error message.

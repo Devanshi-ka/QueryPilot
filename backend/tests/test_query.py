@@ -124,6 +124,8 @@ class QueryTests(unittest.TestCase):
         question = "  Please SHOW me total sales?!  "
         response = self.client.post("/api/query", json={"question": question})
         self.assertEqual(response.status_code, 200)
+        export_id = response.json()["export_id"]
+        self.assertRegex(export_id, r"^[0-9a-f]{32}$")
         self.assertEqual(
             response.json(),
             {
@@ -135,6 +137,7 @@ class QueryTests(unittest.TestCase):
                 "row_count": 1,
                 "truncated": False,
                 "error": None,
+                "export_id": export_id,
             },
         )
 

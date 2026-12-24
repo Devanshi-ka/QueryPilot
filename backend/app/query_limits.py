@@ -31,7 +31,7 @@ class PublicQueryLimits:
         if scope["type"] != "http":
             await self.app(scope, receive, send)
             return
-        is_query = scope["method"] == "POST" and scope["path"] == "/api/query"
+        is_query = scope["method"] == "POST" and scope["path"] in ("/api/query", "/api/query/export")
         is_chart = scope["method"] == "GET" and scope["path"].startswith("/api/dashboard/charts/")
         is_upload = scope["method"] == "POST" and scope["path"] in {CSV_UPLOAD_PATH, DATASETS_PATH}
         if is_query:

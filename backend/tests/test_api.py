@@ -146,8 +146,9 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(self.client.get("/docs").status_code, 200)
         response = self.client.get("/openapi.json")
         self.assertEqual(response.status_code, 200)
+        paths = response.json()["paths"]
         self.assertEqual(
-            set(response.json()["paths"]),
+            set(paths),
             {
                 "/api/health",
                 "/api/customers",
@@ -157,12 +158,14 @@ class ApiTests(unittest.TestCase):
                 "/api/dashboard/charts/{chart}",
                 "/api/database/info",
                 "/api/query",
+                "/api/query/export",
                 "/api/uploads/csv/validate",
                 "/api/datasets",
                 "/api/datasets/{dataset_id}",
                 "/api/datasets/{dataset_id}/summary",
             },
         )
+        self.assertIn("text/csv", paths["/api/query/export"]["post"]["responses"]["200"]["content"])
 
 
 if __name__ == "__main__":

@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test'
+import { readFile } from 'node:fs/promises'
 
 test('FastAPI serves the built dashboard, live KPIs, and charts', async ({ page }) => {
   const errors = []
@@ -50,6 +51,13 @@ test('a release question uses the same origin and shows SQL and results in mock 
   await expect(page.locator('pre code')).toContainText('SUM(total_amount)')
   const results = page.getByRole('region', { name: 'Query result table' })
   await expect(results.getByRole('cell', { name: '₹2,40,147' })).toBeVisible()
+  const download = page.waitForEvent('download')
+  const exportResponse = page.waitForResponse(`${baseURL}/api/query/export`)
+  await page.getByRole('button', { name: 'Download CSV' }).click()
+  expect((await exportResponse).status()).toBe(200)
+  const file = await download
+  expect(file.suggestedFilename()).toBe('querypilot-results.csv')
+  expect(await readFile(await file.path(), 'utf8')).toBe('"total_sales"\r\n"240147"\r\n')
   expect(errors).toEqual([])
 })
 
